@@ -1,6 +1,6 @@
 # Contributing to OpenDM
 
-Thank you for your interest in contributing to OpenDM! OpenDM is an open-source, high-speed download accelerator for Linux created by **Nader Mahbub Khan**. We welcome bug reports, feature suggestions, optimizations, and pull requests from everyone.
+Thank you for your interest in contributing to OpenDM! OpenDM is an open-source, high-speed download accelerator for Windows and Linux created by **Nader Mahbub Khan**. We welcome bug reports, feature suggestions, optimizations, and pull requests from everyone.
 
 ---
 
