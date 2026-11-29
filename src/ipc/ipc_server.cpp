@@ -1220,7 +1220,8 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         ext.pop_back();
     }
 
-    if (info.enforce_web_filter && !is_attachment && !info.is_explicit_user_action && !YouTubeEngine::is_youtube_url(url)) {
+    if (info.enforce_web_filter && !is_attachment && !info.is_explicit_user_action &&
+        !YouTubeEngine::is_youtube_url(url) && !YouTubeEngine::is_playlist_url(url)) {
         if (is_web_content_type(content_type)) {
             std::cout << "OpenDM IPC: Ignored web content type '" << content_type << "' for " << url << std::endl;
             return json({{"status", "ignored"}, {"reason", "web_content_type"}}).dump(2);
@@ -1235,7 +1236,7 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         }
     }
 
-    if (info.is_explicit_user_action || YouTubeEngine::is_youtube_url(url)) {
+    if ((info.is_explicit_user_action || YouTubeEngine::is_youtube_url(url)) && !YouTubeEngine::is_playlist_url(url)) {
         if (!info.page_title.empty() && (filename.empty() || filename == "download.bin" || filename.rfind("videoplayback", 0) == 0)) {
             filename = sanitize_media_filename(info.page_title, "mp4");
         } else if (filename.find('.') == std::string::npos || filename == "download.bin") {
@@ -1260,6 +1261,9 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         prompt_info.referer = referer;
         prompt_info.cookies = info.cookies;
         prompt_info.user_agent = info.user_agent;
+        prompt_info.prefer_single_video = info.prefer_single_video;
+        prompt_info.force_playlist = info.force_playlist;
+        prompt_info.no_prompt = info.no_prompt;
 
         {
             std::lock_guard<std::mutex> lock(prompt_mutex_);
@@ -1272,6 +1276,32 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         std::cout << "OpenDM IPC: Intercepted download from browser, prompting user: "
                   << url << " (" << filename << ", size: " << file_size << ")" << std::endl;
         return json({{"status", "prompting"}, {"filename", filename}}).dump(2);
+    }
+
+    if (YouTubeEngine::is_pure_playlist_url(url) ||
+        (info.force_playlist && YouTubeEngine::is_playlist_url(url))) {
+        YouTubePlaylistInfo pl_info;
+        std::string err;
+        std::string pl_target_url = YouTubeEngine::is_pure_playlist_url(url)
+            ? url
+            : ("https://www.youtube.com/playlist?list=" + YouTubeEngine::extract_playlist_id(url));
+        if (!YouTubeEngine::extract_playlist_info(pl_target_url, pl_info, &err)) {
+            return json({{"status", "error"}, {"message", err.empty() ? "Playlist extraction failed" : err}}).dump(2);
+        }
+        PlaylistEnqueueRequest pl_req;
+        pl_req.playlist_id = pl_info.playlist_id;
+        pl_req.playlist_title = pl_info.title;
+        pl_req.items = std::move(pl_info.items);
+        pl_req.base_dir = info.dest_dir;
+        pl_req.add_only = info.add_only;
+        pl_req.max_connections = info.connections;
+        auto enq = QueueManager::instance().enqueue_youtube_playlist(pl_req);
+        return json({
+            {"status", "ok"},
+            {"queued", enq.queued_count},
+            {"skipped", enq.skipped_unplayable + enq.skipped_duplicates},
+            {"ids", enq.session_ids}
+        }).dump(2);
     }
 
     std::string dest_dir = info.dest_dir.empty() ? get_default_downloads_folder() : info.dest_dir;
@@ -1456,6 +1486,8 @@ std::string IpcServer::handle_request(const std::string& request) {
         ireq.enforce_web_filter = (action == "intercept_download");
         ireq.add_only = (json_get_str(jreq, "add_only") == "true");
         ireq.no_prompt = (json_get_str(jreq, "no_prompt") == "true");
+        ireq.prefer_single_video = (json_get_str(jreq, "prefer_single_video") == "true");
+        ireq.force_playlist = (json_get_str(jreq, "force_playlist") == "true");
 
         std::string size_str = json_get_str(jreq, "file_size");
         if (!size_str.empty()) {

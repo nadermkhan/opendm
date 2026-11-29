@@ -37,6 +37,9 @@ struct DownloadPromptInfo {
     bool is_archive{false};
     std::string audio_stream_url;
     bool is_streaming_media{false};
+    bool prefer_single_video{false};
+    bool force_playlist{false};
+    bool no_prompt{false};
 };
 
 using DownloadPromptCallback = std::function<void(const DownloadPromptInfo& info)>;
@@ -96,6 +99,8 @@ private:
         bool enforce_web_filter{true};
         bool no_prompt{false};
         bool add_only{false};
+        bool prefer_single_video{false};
+        bool force_playlist{false};
         unsigned long connections{0};
         uint64_t speed_limit_kb{0};
     };

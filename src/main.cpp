@@ -1,6 +1,7 @@
 #include "core/download_queue.hpp"
 #include "core/download_session.hpp"
 #include "core/batch_importer.hpp"
+#include "core/media_muxer.hpp"
 #include "core/site_logon.hpp"
 #include "core/youtube_engine.hpp"
 #include "core/native_host_setup.hpp"
@@ -28,7 +29,10 @@
 #include "ui/about_dialog.hpp"
 #include "ui/download_info_dialog.hpp"
 #include "ui/progress_dialog.hpp"
+#include <fcntl.h>
 #include <gtk/gtk.h>
+#include <sys/file.h>
+#include <unistd.h>
 #endif
 
 #include <curl/curl.h>
@@ -129,8 +133,10 @@ int main(int argc, char* argv[]) {
         return reg.ok ? 0 : 1;
     }
 
-    // Try communicating with an existing instance if URL or action provided (skip if screenshot requested)
-    if ((!opts.url.empty() || opts.start_queue) && opts.screenshot_path.empty()) {
+    // Try communicating with an existing instance if URL or action provided (skip if screenshot or local CLI playlist/quality requested)
+    bool local_cli_yt = !opts.show_gui && !opts.url.empty() &&
+        (opts.force_playlist || !opts.quality.empty() || opendm::YouTubeEngine::is_playlist_url(opts.url));
+    if ((!opts.url.empty() || opts.start_queue) && opts.screenshot_path.empty() && !local_cli_yt) {
         nlohmann::json req_json;
         if (!opts.url.empty()) {
             req_json["action"] = "download";
@@ -138,6 +144,7 @@ int main(int argc, char* argv[]) {
             if (!opts.path.empty()) req_json["path"] = opts.path;
             if (!opts.filename.empty()) req_json["filename"] = opts.filename;
             if (opts.add_only) req_json["add_only"] = "true";
+            if (opts.force_playlist) req_json["force_playlist"] = "true";
             if (opts.connections > 0) req_json["connections"] = std::to_string(opts.connections);
             if (opts.speed_limit_kb > 0) req_json["speed_limit"] = std::to_string(opts.speed_limit_kb);
         } else if (opts.start_queue) {
@@ -176,6 +183,34 @@ int main(int argc, char* argv[]) {
     if (opts.show_gui && opts.screenshot_path.empty()) {
         instance_mutex.handle = CreateMutexW(nullptr, FALSE, L"Local\\OpenDM_MainInstanceMutex");
         if (instance_mutex.handle && GetLastError() == ERROR_ALREADY_EXISTS) {
+            if (!opts.start_background) {
+                opendm::IpcServer::send_command(
+                    "{\"action\":\"present\"}",
+                    opendm::IpcServer::DEFAULT_SOCKET_PATH,
+                    40);
+            }
+            curl_global_cleanup();
+            return 0;
+        }
+    }
+#endif
+
+#ifndef _WIN32
+    struct PosixInstanceLock {
+        int fd{-1};
+        ~PosixInstanceLock() {
+            if (fd >= 0) {
+                flock(fd, LOCK_UN);
+                close(fd);
+            }
+        }
+    } posix_instance_lock;
+
+    if (opts.show_gui && opts.screenshot_path.empty()) {
+        std::string xdg_rt = opendm::sys::get_env_utf8("XDG_RUNTIME_DIR");
+        std::string lock_file = !xdg_rt.empty() ? (xdg_rt + "/opendm.instance.lock") : "/tmp/opendm.instance.lock";
+        posix_instance_lock.fd = open(lock_file.c_str(), O_CREAT | O_RDWR, 0600);
+        if (posix_instance_lock.fd >= 0 && flock(posix_instance_lock.fd, LOCK_EX | LOCK_NB) != 0) {
             if (!opts.start_background) {
                 opendm::IpcServer::send_command(
                     "{\"action\":\"present\"}",
@@ -250,91 +285,181 @@ int main(int argc, char* argv[]) {
         std::cout << "OpenDM running in CLI/background mode." << std::endl;
 
         if (!opts.url.empty()) {
-            std::string download_url = opts.url;
-            std::string audio_stream_url;
-            std::string user_agent;
-            std::string default_fname = opendm::DownloadSession::extract_filename_from_url(opts.url);
+            const auto url_kind = opendm::YouTubeEngine::classify_url(opts.url);
+            const bool run_as_playlist =
+                (url_kind == opendm::YouTubeUrlKind::PURE_PLAYLIST) ||
+                (url_kind == opendm::YouTubeUrlKind::VIDEO_IN_PLAYLIST && opts.force_playlist);
 
-            if (opendm::YouTubeEngine::is_youtube_url(opts.url)) {
-                std::cout << "Detected YouTube video URL. Analyzing streams via OpenDM Native Engine..." << std::endl;
-                opendm::YouTubeVideoInfo yt_info;
-                std::string yt_err;
-                bool ok = opendm::YouTubeEngine::extract_video_info(opts.url, yt_info, &yt_err);
-                if (!ok || !yt_info.has_playable_formats()) {
-                    std::cerr << "OpenDM YouTube Engine extraction failed: " << (yt_err.empty() ? "No playable formats found" : yt_err) << std::endl;
+            if (url_kind == opendm::YouTubeUrlKind::UNSUPPORTED_MIX ||
+                url_kind == opendm::YouTubeUrlKind::UNSUPPORTED_PRIVATE) {
+                std::cerr << (url_kind == opendm::YouTubeUrlKind::UNSUPPORTED_MIX
+                    ? "Dynamic YouTube Mix playlists (RD...) are unbounded and cannot be downloaded as playlists."
+                    : "Private account playlists (Watch Later / Liked Videos) require login and are not supported.")
+                          << std::endl;
+                curl_global_cleanup();
+                return 1;
+            }
+
+            if (run_as_playlist) {
+                std::cout << "Detected YouTube playlist URL. Fetching playlist items..." << std::endl;
+                opendm::YouTubePlaylistInfo pl_info;
+                std::string pl_err;
+                bool ok = opendm::YouTubeEngine::extract_playlist_info(
+                    opts.url, pl_info, &pl_err,
+                    [](int fetched, int total) {
+                        std::cout << "\rFetching playlist metadata: " << fetched
+                                  << (total > 0 ? (" / " + std::to_string(total)) : "") << " items..." << std::flush;
+                        return !g_shutdown_requested.load();
+                    },
+                    nullptr);
+                std::cout << std::endl;
+                if (!ok) {
+                    std::cerr << "OpenDM YouTube Playlist extraction failed: " << pl_err << std::endl;
                     curl_global_cleanup();
                     return 1;
                 }
 
-                std::cout << "  Title: " << yt_info.title << std::endl;
-                std::cout << "  Author: " << yt_info.author << std::endl;
-                std::cout << "  Duration: " << opendm::YouTubeEngine::format_duration(yt_info.duration_seconds) << std::endl;
-                std::cout << "  Engine Client: " << yt_info.client_used << std::endl;
+                opendm::PlaylistEnqueueRequest pl_req;
+                pl_req.playlist_id = pl_info.playlist_id;
+                pl_req.playlist_title = pl_info.title;
+                pl_req.items = std::move(pl_info.items);
+                pl_req.quality = opendm::quality_preset_from_string(opts.quality);
+                pl_req.base_dir = opts.path;
+                pl_req.create_subfolder = true;
+                pl_req.prefix_index = true;
+                pl_req.add_only = opts.add_only;
+                pl_req.max_connections = opts.connections;
 
-                if (!yt_info.video_formats.empty() && !yt_info.audio_formats.empty()) {
-                    const auto& best_v = yt_info.best_video;
-                    const auto& best_a = yt_info.best_audio;
-                    download_url = best_v.url;
-                    audio_stream_url = best_a.url;
-                    user_agent = best_v.user_agent.empty() ? best_a.user_agent : best_v.user_agent;
-                    default_fname = yt_info.title + "." + (best_v.container == "MP4" ? "mp4" : "mkv");
-                    std::cout << "  Selected: " << best_v.quality_label << " (" << best_v.container << ") + Audio (" << opendm::YouTubeEngine::format_bitrate(best_a.bitrate) << ") [Auto-Muxing]" << std::endl;
-                } else if (!yt_info.progressive_formats.empty()) {
-                    const auto& prog = yt_info.progressive_formats.front();
-                    download_url = prog.url;
-                    user_agent = prog.user_agent;
-                    default_fname = yt_info.title + ".mp4";
-                    std::cout << "  Selected: " << prog.quality_label << " (" << prog.container << " - Progressive)" << std::endl;
+                auto enq = opendm::QueueManager::instance().enqueue_youtube_playlist(pl_req);
+                std::cout << "Playlist \"" << pl_info.title << "\": queued " << enq.queued_count
+                          << " items to " << enq.target_dir
+                          << " (skipped unavailable=" << enq.skipped_unplayable
+                          << ", duplicates=" << enq.skipped_duplicates << ")" << std::endl;
+
+                if (!opts.add_only && !enq.session_ids.empty()) {
+                    while (!g_shutdown_requested) {
+                        size_t done_count = 0;
+                        size_t err_count = 0;
+                        for (const auto& sid : enq.session_ids) {
+                            auto s = opendm::QueueManager::instance().find_session(sid);
+                            if (!s) {
+                                done_count++;
+                                continue;
+                            }
+                            auto st = s->get_status();
+                            if (st == opendm::SessionStatus::COMPLETED) {
+                                done_count++;
+                            } else if (st == opendm::SessionStatus::ERROR) {
+                                done_count++;
+                                err_count++;
+                            }
+                        }
+                        std::cout << "\rPlaylist progress: " << done_count << " / " << enq.session_ids.size()
+                                  << " completed (errors: " << err_count << ")    " << std::flush;
+                        if (done_count >= enq.session_ids.size()) {
+                            if (err_count > 0) exit_code = 1;
+                            break;
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+                    }
+                    std::cout << std::endl;
+                }
+            } else {
+                std::string download_url = opts.url;
+                std::string audio_stream_url;
+                std::string user_agent;
+                std::string default_fname = opendm::DownloadSession::extract_filename_from_url(opts.url);
+
+                if (opendm::YouTubeEngine::is_youtube_url(opts.url)) {
+                    std::cout << "Detected YouTube video URL. Analyzing streams via OpenDM Native Engine..." << std::endl;
+                    opendm::YouTubeVideoInfo yt_info;
+                    std::string yt_err;
+                    bool ok = opendm::YouTubeEngine::extract_video_info(opts.url, yt_info, &yt_err);
+                    if (!ok || !yt_info.has_playable_formats()) {
+                        std::cerr << "OpenDM YouTube Engine extraction failed: " << (yt_err.empty() ? "No playable formats found" : yt_err) << std::endl;
+                        curl_global_cleanup();
+                        return 1;
+                    }
+
+                    std::cout << "  Title: " << yt_info.title << std::endl;
+                    std::cout << "  Author: " << yt_info.author << std::endl;
+                    std::cout << "  Duration: " << opendm::YouTubeEngine::format_duration(yt_info.duration_seconds) << std::endl;
+                    std::cout << "  Engine Client: " << yt_info.client_used << std::endl;
+
+                    const opendm::YouTubeQualityPreset preset = opendm::quality_preset_from_string(opts.quality);
+                    const bool ffmpeg_ok = !opendm::MediaMuxer::find_ffmpeg().empty();
+                    opendm::YouTubeFormat sel_v, sel_a;
+                    bool is_muxed = false;
+                    if (opendm::YouTubeEngine::select_format_for_preset(yt_info, preset, ffmpeg_ok, sel_v, sel_a, is_muxed)) {
+                        if (sel_v.url.empty() && !sel_a.url.empty()) {
+                            download_url = sel_a.url;
+                            user_agent = sel_a.user_agent;
+                            default_fname = yt_info.title + "." + (sel_a.container == "WEBM" ? "webm" : "m4a");
+                            std::cout << "  Selected: Audio (" << opendm::YouTubeEngine::format_bitrate(sel_a.bitrate) << ")" << std::endl;
+                        } else if (is_muxed) {
+                            download_url = sel_v.url;
+                            audio_stream_url = sel_a.url;
+                            user_agent = sel_v.user_agent.empty() ? sel_a.user_agent : sel_v.user_agent;
+                            default_fname = yt_info.title + "." + (sel_v.container == "MP4" ? "mp4" : "mkv");
+                            std::cout << "  Selected: " << sel_v.quality_label << " (" << sel_v.container << ") + Audio ("
+                                      << opendm::YouTubeEngine::format_bitrate(sel_a.bitrate) << ") [Auto-Muxing]" << std::endl;
+                        } else {
+                            download_url = sel_v.url;
+                            user_agent = sel_v.user_agent;
+                            default_fname = yt_info.title + "." + (sel_v.container == "WEBM" ? "webm" : "mp4");
+                            std::cout << "  Selected: " << sel_v.quality_label << " (" << sel_v.container << " - Progressive)" << std::endl;
+                        }
+                    }
+
+                    default_fname = opendm::DownloadSession::sanitize_filename(default_fname);
                 }
 
-                default_fname = opendm::DownloadSession::sanitize_filename(default_fname);
-            }
-
-            std::string dest_dir = !opts.path.empty() ? opts.path
-                : (!opendm::QueueManager::instance().get_default_save_dir().empty()
-                    ? opendm::QueueManager::instance().get_default_save_dir()
-                    : ".");
-            std::string chosen_fn = opts.filename.empty()
-                ? default_fname
-                : opendm::DownloadSession::sanitize_filename(opts.filename);
-            std::string dest_file = opendm::sys::path_to_utf8(
-                opendm::sys::path_from_utf8(dest_dir) / opendm::sys::path_from_utf8(chosen_fn));
-            
-            auto session = std::make_shared<opendm::DownloadSession>("cli_task", download_url, dest_file);
-            if (!audio_stream_url.empty()) {
-                session->set_audio_stream_url(audio_stream_url);
-            }
-            if (!user_agent.empty()) {
-                session->set_header("User-Agent", user_agent);
-            }
-            session->set_header("Referer", "https://www.youtube.com/");
-            opendm::SiteLogonManager::instance().apply_to_session(*session, download_url);
-            session->set_max_connections(opts.connections);
-            if (opts.speed_limit_kb > 0) {
-                session->set_speed_limit(opts.speed_limit_kb * 1024);
-                session->enable_speed_limit(true);
-            }
-
-            opendm::QueueManager::instance().get_main_queue().add_session(session, !opts.add_only);
-
-            if (!opts.add_only) {
-                // Monitor progress in terminal
-                while (!g_shutdown_requested &&
-                       session->get_status() != opendm::SessionStatus::COMPLETED &&
-                       session->get_status() != opendm::SessionStatus::ERROR) {
-                    auto p = session->get_progress();
-                    std::cout << "\rProgress: " << static_cast<int>(p.progress_fraction * 100)
-                              << "% [" << (p.downloaded_bytes / 1024) << " KB / " << (p.total_size / 1024) << " KB] "
-                              << "Speed: " << (p.speed_bytes_per_sec / 1024) << " KB/s "
-                              << "Active conns: " << p.active_connections << "    " << std::flush;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                std::string dest_dir = !opts.path.empty() ? opts.path
+                    : (!opendm::QueueManager::instance().get_default_save_dir().empty()
+                        ? opendm::QueueManager::instance().get_default_save_dir()
+                        : ".");
+                std::string chosen_fn = opts.filename.empty()
+                    ? default_fname
+                    : opendm::DownloadSession::sanitize_filename(opts.filename);
+                std::string dest_file = opendm::sys::path_to_utf8(
+                    opendm::sys::path_from_utf8(dest_dir) / opendm::sys::path_from_utf8(chosen_fn));
+                
+                auto session = std::make_shared<opendm::DownloadSession>("cli_task", download_url, dest_file);
+                if (!audio_stream_url.empty()) {
+                    session->set_audio_stream_url(audio_stream_url);
                 }
-                std::cout << std::endl;
-                if (session->get_status() == opendm::SessionStatus::COMPLETED) {
-                    std::cout << "Download completed successfully: " << dest_file << std::endl;
-                } else if (session->get_status() == opendm::SessionStatus::ERROR) {
-                    std::cerr << "Download failed: " << session->get_progress().error_message << std::endl;
-                    exit_code = 1;
+                if (!user_agent.empty()) {
+                    session->set_header("User-Agent", user_agent);
+                }
+                session->set_header("Referer", "https://www.youtube.com/");
+                opendm::SiteLogonManager::instance().apply_to_session(*session, download_url);
+                session->set_max_connections(opts.connections);
+                if (opts.speed_limit_kb > 0) {
+                    session->set_speed_limit(opts.speed_limit_kb * 1024);
+                    session->enable_speed_limit(true);
+                }
+
+                opendm::QueueManager::instance().get_main_queue().add_session(session, !opts.add_only);
+
+                if (!opts.add_only) {
+                    // Monitor progress in terminal
+                    while (!g_shutdown_requested &&
+                           session->get_status() != opendm::SessionStatus::COMPLETED &&
+                           session->get_status() != opendm::SessionStatus::ERROR) {
+                        auto p = session->get_progress();
+                        std::cout << "\rProgress: " << static_cast<int>(p.progress_fraction * 100)
+                                  << "% [" << (p.downloaded_bytes / 1024) << " KB / " << (p.total_size / 1024) << " KB] "
+                                  << "Speed: " << (p.speed_bytes_per_sec / 1024) << " KB/s "
+                                  << "Active conns: " << p.active_connections << "    " << std::flush;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                    }
+                    std::cout << std::endl;
+                    if (session->get_status() == opendm::SessionStatus::COMPLETED) {
+                        std::cout << "Download completed successfully: " << dest_file << std::endl;
+                    } else if (session->get_status() == opendm::SessionStatus::ERROR) {
+                        std::cerr << "Download failed: " << session->get_progress().error_message << std::endl;
+                        exit_code = 1;
+                    }
                 }
             }
         } else if (opts.is_daemon) {
@@ -460,7 +585,7 @@ int main(int argc, char* argv[]) {
         }
 
         if (!opts.url.empty()) {
-            main_win->add_download_url(opts.url, opts.path, opts.filename, !opts.add_only);
+            main_win->add_download_url(opts.url, opts.path, opts.filename, !opts.add_only, opts.force_playlist);
         }
 
         if (opts.show_about || opts.show_appreciation) {
@@ -560,6 +685,9 @@ int main(int argc, char* argv[]) {
             if (context->ipc) {
                 context->ipc->set_download_prompt_callback([win = context->main_win.get()](const opendm::DownloadPromptInfo& info) {
                     win->prompt_download(info);
+                });
+                context->ipc->set_present_callback([win = context->main_win.get()]() {
+                    win->present();
                 });
             }
 
@@ -676,7 +804,7 @@ int main(int argc, char* argv[]) {
 
             if (!context->opts.url.empty()) {
                 context->main_win->add_download_url(
-                    context->opts.url, context->opts.path, context->opts.filename, !context->opts.add_only);
+                    context->opts.url, context->opts.path, context->opts.filename, !context->opts.add_only, context->opts.force_playlist);
             }
 
             if (context->opts.show_about || context->opts.show_appreciation) {

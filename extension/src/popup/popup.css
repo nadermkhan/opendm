@@ -53,6 +53,7 @@ body {
 
 .status-card,
 .controls-card,
+.playlist-card,
 .media-card {
   background: var(--card);
   border: 1px solid var(--border);
@@ -115,6 +116,20 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
+}
+
+.playlist-badge {
+  font-size: 10px;
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playlist-card .help-text {
+  margin: 0 0 8px;
 }
 
 .media-list {

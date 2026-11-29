@@ -94,10 +94,11 @@ export function initFirefoxInterception() {
   if (!ext?.webRequest?.onHeadersReceived) return;
 
   ext.webRequest.onHeadersReceived.addListener(
-    (details) => {
+    async (details) => {
       if (!details?.url) return {};
       if (consumeBypassUrl(details.url)) return {};
 
+      await ensureHydrated();
       const settings = getSettingsSync();
       if (!settings.enabled || !settings.interceptDownloads) return {};
 
@@ -139,15 +140,13 @@ export function initFirefoxInterception() {
         .join("\r\n");
 
       // Fire native host handoff asynchronously while canceling Firefox's response synchronously
-      void ensureHydrated().then(() =>
-        dispatchToNativeOrFallback(details, {
-          contentType,
-          filename,
-          isAttachment,
-          contentLength,
-          respHeaders,
-        })
-      );
+      void dispatchToNativeOrFallback(details, {
+        contentType,
+        filename,
+        isAttachment,
+        contentLength,
+        respHeaders,
+      });
 
       return { cancel: true };
     },

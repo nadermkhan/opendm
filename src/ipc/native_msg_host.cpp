@@ -24,6 +24,7 @@
 #else
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #endif
@@ -196,7 +197,7 @@ bool ensure_opendm_running() {
     }
 
     bool ready = false;
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < 240; ++i) {
         if (hChild && WaitForSingleObject(hChild, 0) == WAIT_OBJECT_0) {
             DWORD code = 0;
             GetExitCodeProcess(hChild, &code);
@@ -211,10 +212,33 @@ bool ensure_opendm_running() {
     }
     if (hChild) CloseHandle(hChild);
     if (!ready) {
-        write_host_log("[NATIVE_HOST] ensure_opendm_running: ready ping timeout after 6000ms");
+        write_host_log("[NATIVE_HOST] ensure_opendm_running: ready ping timeout after 12000ms");
     }
     return ready;
 #else
+    std::string xdg_runtime = sys::get_env_utf8("XDG_RUNTIME_DIR");
+    std::string lock_path = !xdg_runtime.empty()
+        ? (xdg_runtime + "/opendm.launch.lock")
+        : "/tmp/opendm.launch.lock";
+    struct PosixLockGuard {
+        int fd{-1};
+        ~PosixLockGuard() {
+            if (fd >= 0) {
+                flock(fd, LOCK_UN);
+                close(fd);
+            }
+        }
+    } posix_lock;
+
+    posix_lock.fd = open(lock_path.c_str(), O_CREAT | O_RDWR, 0600);
+    if (posix_lock.fd >= 0) {
+        flock(posix_lock.fd, LOCK_EX);
+    }
+
+    if (ping_running_app(true)) {
+        return true;
+    }
+
     std::string exe_dir = sys::get_exe_dir_utf8();
     std::vector<std::string> candidates;
     if (!exe_dir.empty()) {
@@ -251,12 +275,12 @@ bool ensure_opendm_running() {
             dup2(devnull, STDERR_FILENO);
             if (devnull > STDERR_FILENO) close(devnull);
         }
-        const char* argv[] = {opendm_bin.c_str(), nullptr};
+        const char* argv[] = {opendm_bin.c_str(), "--background", nullptr};
         execvp(opendm_bin.c_str(), const_cast<char* const*>(argv));
         _exit(127);
     }
 
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < 160; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         if (ping_running_app(true)) {
             return true;

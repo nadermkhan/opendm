@@ -2,6 +2,7 @@
 
 #include "download_session.hpp"
 #include "speed_limiter.hpp"
+#include "youtube_engine.hpp"
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -96,6 +97,26 @@ private:
 };
 
 // Global queue and category coordinator
+struct PlaylistEnqueueRequest {
+    std::string playlist_id;
+    std::string playlist_title;
+    std::vector<YouTubePlaylistItem> items;
+    YouTubeQualityPreset quality{YouTubeQualityPreset::BEST_AVAILABLE};
+    std::string base_dir;
+    bool create_subfolder{true};
+    bool prefix_index{true};
+    bool add_only{false};
+    size_t max_connections{0}; // 0 -> QueueManager default_max_connections_
+};
+
+struct PlaylistEnqueueResult {
+    size_t queued_count{0};
+    size_t skipped_duplicates{0};
+    size_t skipped_unplayable{0};
+    std::string target_dir;
+    std::vector<std::string> session_ids;
+};
+
 class QueueManager {
 public:
     static QueueManager& instance();
@@ -141,6 +162,9 @@ public:
     void cancel_session_async(std::shared_ptr<DownloadSession> session);
     void track_background_task(std::future<void> fut);
     void wait_for_pending_teardowns();
+
+    // Shared batch playlist enqueue (single-flush persistence + collision-safe naming)
+    PlaylistEnqueueResult enqueue_youtube_playlist(const PlaylistEnqueueRequest& req);
 
 private:
     QueueManager();

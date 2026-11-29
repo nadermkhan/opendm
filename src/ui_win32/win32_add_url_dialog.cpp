@@ -85,6 +85,9 @@ LRESULT CALLBACK AddUrlWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                     url_str.clear();
                 }
                 if (!url_str.empty()) {
+                    if (url_str.find("://") == std::string::npos && url_str.find('.') != std::string::npos) {
+                        url_str = "https://" + url_str;
+                    }
                     state->result.url = std::move(url_str);
                     if (SendMessageW(state->hChkAuth, BM_GETCHECK, 0, 0) == BST_CHECKED) {
                         state->result.username = get_window_text_utf8(state->hEditUser);

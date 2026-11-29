@@ -1,6 +1,8 @@
 #pragma once
 
 #include <gtk/gtk.h>
+#include <atomic>
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,7 +22,8 @@ public:
     GtkWidget* get_widget() const { return window_; }
 
     void add_download_url(const std::string& url, const std::string& path = "",
-                          const std::string& filename = "", bool start_now = true);
+                          const std::string& filename = "", bool start_now = true,
+                          bool force_playlist = false);
     void prompt_download(const DownloadPromptInfo& info);
 
     bool save_snapshot(const std::string& filename);
@@ -35,6 +38,9 @@ private:
 
     void refresh_downloads_list();
     static gboolean on_tick_refresh(gpointer user_data);
+    void dispatch_next_prompt();
+    void finish_prompt();
+    void start_youtube_playlist_flow(const std::string& playlist_url, bool force_add_only = false);
 
     // Actions
     void on_add_url_clicked();
@@ -93,6 +99,9 @@ private:
     std::map<std::string, std::shared_ptr<ProgressDialog>> active_dialogs_;
 
     std::string last_clipboard_url_;
+    std::shared_ptr<std::atomic<bool>> alive_{std::make_shared<std::atomic<bool>>(true)};
+    bool prompt_in_progress_{false};
+    std::deque<DownloadPromptInfo> prompt_queue_;
 };
 
 } // namespace opendm

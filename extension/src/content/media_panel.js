@@ -51,7 +51,52 @@
 
   function isYouTubeHost() {
     const h = (win.location?.hostname || "").toLowerCase();
-    return h === "youtube.com" || h.endsWith(".youtube.com") || h === "youtu.be";
+    return (
+      h === "youtube.com" ||
+      h.endsWith(".youtube.com") ||
+      h === "youtu.be" ||
+      h === "youtube-nocookie.com" ||
+      h.endsWith(".youtube-nocookie.com")
+    );
+  }
+
+  function extractYouTubeVideoIdFromUrl(rawUrl) {
+    if (!rawUrl) return "";
+    try {
+      const u = new URL(rawUrl);
+      const h = u.hostname.toLowerCase();
+      if (h === "youtu.be") {
+        return u.pathname.replace(/^\/+/, "").split("/")[0] || "";
+      }
+      if (h.includes("youtube.com") || h.includes("youtube-nocookie.com")) {
+        const v = u.searchParams.get("v");
+        if (v) return v;
+        const parts = u.pathname.split("/").filter(Boolean);
+        if (parts.length >= 2 && ["shorts", "embed", "live", "v"].includes(parts[0])) {
+          return parts[1];
+        }
+      }
+    } catch {
+      return "";
+    }
+    return "";
+  }
+
+  function extractYouTubePlaylistIdFromUrl(rawUrl) {
+    if (!rawUrl || !isYouTubeHost()) return "";
+    try {
+      const u = new URL(rawUrl);
+      let pid = (u.searchParams.get("list") || "").trim();
+      if (!pid) {
+        const m = u.pathname.match(/\/browse\/VL([0-9A-Za-z_-]{2,128})/);
+        if (m && m[1]) pid = m[1];
+      }
+      if (!/^[0-9A-Za-z_-]{2,128}$/.test(pid)) return "";
+      if (/^RD(?!CLAK)/i.test(pid) || /^(WL|LL|LM|HL)$/i.test(pid)) return "";
+      return pid;
+    } catch {
+      return "";
+    }
   }
 
   function sanitizeTitle(raw) {
@@ -219,6 +264,7 @@
   let panelEnabled = true;
   let cachedMedia = [];
   let cachedYtOptions = null;
+  let cachedPlaylistId = "";
   let lastYtUrl = "";
   let ytLoading = false;
 
@@ -274,17 +320,36 @@
           });
         }
       }
-      // Always provide direct watch-URL fallback to desktop YouTubeEngine
+      // Always provide direct canonical watch-URL fallback to desktop YouTubeEngine
       const pageHref = win.location?.href || "";
-      if (pageHref && !seen.has(pageHref)) {
-        seen.add(pageHref);
+      const vid = extractYouTubeVideoIdFromUrl(pageHref);
+      const watchUrl = vid ? `https://www.youtube.com/watch?v=${vid}` : pageHref;
+      if (watchUrl && !seen.has(watchUrl)) {
+        seen.add(watchUrl);
         items.push({
           label: "Open video in OpenDM (all qualities)",
           sub: "Direct",
-          url: pageHref,
+          url: watchUrl,
           audioUrl: "",
           filename: "",
+          preferSingleVideo: true,
         });
+      }
+
+      const plId = cachedPlaylistId || extractYouTubePlaylistIdFromUrl(pageHref);
+      if (plId) {
+        const plUrl = `https://www.youtube.com/playlist?list=${plId}`;
+        if (!seen.has(plUrl)) {
+          seen.add(plUrl);
+          items.push({
+            label: "Open Playlist in OpenDM...",
+            sub: "Playlist",
+            url: plUrl,
+            audioUrl: "",
+            filename: "",
+            preferSingleVideo: false,
+          });
+        }
       }
       return items;
     }
@@ -358,6 +423,7 @@
           filename: item.filename || "",
           pageUrl: win.location?.href || "",
           pageTitle: doc.title || "",
+          preferSingleVideo: Boolean(item.preferSingleVideo),
         }).then((resp) => {
           if (resp && resp.status === "error") {
             while (menu.firstChild) menu.removeChild(menu.firstChild);
@@ -399,6 +465,7 @@
     if (Array.isArray(data.media)) {
       cachedMedia = data.media;
     }
+    cachedPlaylistId = data.isYouTubePlaylist && data.playlistId ? data.playlistId : "";
     updateBadgeCount();
   }
 
@@ -518,6 +585,22 @@
       if (menu.style.display === "block") renderMenu();
     }
   });
+
+  function handleYouTubeNavigate() {
+    if (!isYouTubeHost()) return;
+    cachedYtOptions = null;
+    lastYtUrl = "";
+    cachedPlaylistId = extractYouTubePlaylistIdFromUrl(win.location?.href || "");
+    const path = win.location?.pathname || "";
+    if (path.startsWith("/playlist")) {
+      panel.style.display = "none";
+      menu.style.display = "none";
+    }
+    void refreshPanelState();
+  }
+
+  win.addEventListener?.("popstate", handleYouTubeNavigate);
+  doc.addEventListener?.("yt-navigate-finish", handleYouTubeNavigate);
 
   void refreshPanelState();
 })();

@@ -121,6 +121,45 @@ export function extractYouTubeVideoId(rawUrl) {
   return "";
 }
 
+export function isYouTubeAlgorithmicMixId(playlistId) {
+  if (!playlistId || typeof playlistId !== "string") return false;
+  if (/^RDCLAK/i.test(playlistId)) return false;
+  return /^RD/i.test(playlistId);
+}
+
+export function isYouTubePrivateAccountListId(playlistId) {
+  if (!playlistId || typeof playlistId !== "string") return false;
+  return /^(WL|LL|LM|HL)$/i.test(playlistId);
+}
+
+export function extractYouTubePlaylistId(rawUrl) {
+  if (!rawUrl || !isYouTubePageUrl(rawUrl)) return "";
+  try {
+    const u = new URL(rawUrl);
+    const list = (u.searchParams.get("list") || "").trim();
+    if (/^[0-9A-Za-z_-]{2,128}$/.test(list)) {
+      return list;
+    }
+    const browseMatch = u.pathname.match(/\/browse\/VL([0-9A-Za-z_-]{2,128})/);
+    if (browseMatch && browseMatch[1]) {
+      return browseMatch[1];
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+export function isYouTubePlaylistUrl(rawUrl) {
+  const pid = extractYouTubePlaylistId(rawUrl);
+  if (!pid) return false;
+  return !isYouTubeAlgorithmicMixId(pid) && !isYouTubePrivateAccountListId(pid);
+}
+
+export function isYouTubePurePlaylistUrl(rawUrl) {
+  return isYouTubePlaylistUrl(rawUrl) && !extractYouTubeVideoId(rawUrl);
+}
+
 export function normalizeContentType(headerVal) {
   if (!headerVal || typeof headerVal !== "string") return "";
   return headerVal.split(";")[0].trim().toLowerCase();

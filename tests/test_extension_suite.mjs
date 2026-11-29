@@ -10,10 +10,16 @@ import { buildAllExtensions } from "../extension/scripts/build.mjs";
 import {
   DEFAULT_SETTINGS,
   classifyMediaResponse,
+  extractYouTubePlaylistId,
   extractYouTubeVideoId,
+  isYouTubeAlgorithmicMixId,
+  isYouTubePlaylistUrl,
+  isYouTubePrivateAccountListId,
+  isYouTubePurePlaylistUrl,
   parseContentDisposition,
   shouldInterceptDownload,
 } from "../extension/src/shared/filter_rules.js";
+import { buildInterceptDownload, buildPromptYouTubePlaylist } from "../extension/src/shared/protocol.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -187,4 +193,46 @@ test("Background state rehydrates tab media cleanly across MV3 worker restarts",
   await stateMod.recordTabMedia(42, { url: "https://cdn.example.com/audio.m4a", ext: "m4a", size: 2000000 });
   assert.equal(sessionStore.opendm_tab_media_v1["42"].length, 2);
   assert(badgeUpdates.some((b) => b.tabId === 42 && b.text === "2"));
+});
+
+test("YouTube playlist URL classification and protocol helpers behave accurately", () => {
+  const purePl = "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+  const watchPl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=OLAK5uy_n9f7a8b9c";
+  const mixUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ";
+  const curatedAlbum = "https://music.youtube.com/playlist?list=RDCLAK5uy_kL34abc";
+  const browseMusicPl = "https://music.youtube.com/browse/VLPLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+  const watchLater = "https://www.youtube.com/playlist?list=WL";
+
+  assert.equal(extractYouTubePlaylistId(purePl), "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI");
+  assert.equal(isYouTubePlaylistUrl(purePl), true);
+  assert.equal(isYouTubePurePlaylistUrl(purePl), true);
+
+  assert.equal(extractYouTubePlaylistId(browseMusicPl), "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI");
+  assert.equal(isYouTubePlaylistUrl(browseMusicPl), true);
+  assert.equal(isYouTubePurePlaylistUrl(browseMusicPl), true);
+
+  assert.equal(extractYouTubePlaylistId(watchPl), "OLAK5uy_n9f7a8b9c");
+  assert.equal(isYouTubePlaylistUrl(watchPl), true);
+  assert.equal(isYouTubePurePlaylistUrl(watchPl), false);
+
+  assert.equal(isYouTubeAlgorithmicMixId("RDdQw4w9WgXcQ"), true);
+  assert.equal(isYouTubeAlgorithmicMixId("RDCLAK5uy_kL34abc"), false);
+  assert.equal(isYouTubePlaylistUrl(mixUrl), false);
+  assert.equal(isYouTubePlaylistUrl(curatedAlbum), true);
+
+  assert.equal(isYouTubePrivateAccountListId("WL"), true);
+  assert.equal(isYouTubePlaylistUrl(watchLater), false);
+
+  const plMsg = buildPromptYouTubePlaylist("PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI", watchPl, "Album");
+  assert.equal(plMsg.action, "download");
+  assert.equal(plMsg.url, purePl);
+  assert.equal(plMsg.is_user_action, true);
+  assert.equal(plMsg.prefer_single_video, false);
+
+  const singleMsg = buildInterceptDownload({
+    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    isUserAction: true,
+    preferSingleVideo: true,
+  });
+  assert.equal(singleMsg.prefer_single_video, true);
 });

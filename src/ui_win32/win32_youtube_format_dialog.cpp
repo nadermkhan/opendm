@@ -131,6 +131,13 @@ LRESULT CALLBACK YtWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 DestroyWindow(hwnd);
                 return 0;
             }
+            if (id == 804) { // Switch to Playlist Picker
+                state->result.accepted = false;
+                state->result.switch_to_playlist = true;
+                state->done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
             if (id == IDCANCEL || id == 803) {
                 state->done = true;
                 DestroyWindow(hwnd);
@@ -151,7 +158,7 @@ LRESULT CALLBACK YtWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 } // namespace
 
-YoutubeFormatResult Win32YoutubeFormatDialog::show(HWND parent, const YouTubeVideoInfo& info) {
+YoutubeFormatResult Win32YoutubeFormatDialog::show(HWND parent, const YouTubeVideoInfo& info, const std::string& playlist_id) {
     YtDialogState state;
     state.info = info;
     state.has_ffmpeg = !MediaMuxer::find_ffmpeg().empty();
@@ -286,6 +293,15 @@ YoutubeFormatResult Win32YoutubeFormatDialog::show(HWND parent, const YouTubeVid
         margin_x + btn_w + DpiHelper::scale(8, dpi), cur_y, btn_w + DpiHelper::scale(10, dpi), btn_h,
         hwnd, (HMENU)802, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hBtnAudioOnly, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+
+    if (!playlist_id.empty()) {
+        int pl_w = DpiHelper::scale(140, dpi);
+        HWND hBtnPl = CreateWindowExW(0, L"BUTTON", L"Download Playlist...",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            margin_x + btn_w * 2 + DpiHelper::scale(26, dpi), cur_y, pl_w, btn_h,
+            hwnd, (HMENU)804, GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(hBtnPl, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    }
 
     int cancel_w = DpiHelper::scale(85, dpi);
     state.hBtnCancel = CreateWindowExW(0, L"BUTTON", L"Cancel",

@@ -20,6 +20,20 @@ export function buildExtractYouTube(url, videoId = "") {
   };
 }
 
+export function buildPromptYouTubePlaylist(playlistId, pageUrl = "", pageTitle = "") {
+  const pid = String(playlistId || "").trim();
+  const playlistUrl = pid ? `https://www.youtube.com/playlist?list=${encodeURIComponent(pid)}` : (pageUrl || "");
+  return {
+    action: "download",
+    url: playlistUrl,
+    page_url: pageUrl || playlistUrl,
+    page_title: pageTitle || "",
+    referer: "https://www.youtube.com/",
+    is_user_action: true,
+    prefer_single_video: false,
+  };
+}
+
 export function buildInterceptDownload({
   url,
   audioUrl = "",
@@ -37,6 +51,7 @@ export function buildInterceptDownload({
   isUserAction = false,
   addOnly = false,
   noPrompt = false,
+  preferSingleVideo = false,
   path = "",
 }) {
   return {
@@ -57,6 +72,7 @@ export function buildInterceptDownload({
     is_user_action: Boolean(isUserAction),
     add_only: Boolean(addOnly),
     no_prompt: Boolean(noPrompt),
+    prefer_single_video: Boolean(preferSingleVideo),
     path: path || "",
   };
 }

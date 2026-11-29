@@ -24,12 +24,15 @@ struct YouTubeQualityOption {
 class YouTubeFormatDialog {
 public:
     using Callback = std::function<void(DownloadInfoAction action, const DownloadPromptInfo& info)>;
+    using SwitchPlaylistCallback = std::function<void()>;
 
-    static void show(GtkWindow* parent, const YouTubeVideoInfo& info, Callback callback);
+    static void show(GtkWindow* parent, const YouTubeVideoInfo& info, Callback callback,
+                     SwitchPlaylistCallback on_switch_playlist = nullptr);
     ~YouTubeFormatDialog();
 
 private:
-    YouTubeFormatDialog(GtkWindow* parent, const YouTubeVideoInfo& info, Callback callback);
+    YouTubeFormatDialog(GtkWindow* parent, const YouTubeVideoInfo& info, Callback callback,
+                        SwitchPlaylistCallback on_switch_playlist);
 
     void setup_ui();
     void build_quality_options();
@@ -42,6 +45,7 @@ private:
     GtkWindow* parent_{nullptr};
     YouTubeVideoInfo info_;
     Callback callback_;
+    SwitchPlaylistCallback on_switch_playlist_;
 
     std::vector<YouTubeQualityOption> options_;
     int selected_option_index_{0};

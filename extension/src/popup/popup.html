@@ -45,7 +45,16 @@
     </label>
   </section>
 
-  <section class="media-card">
+  <section id="yt-playlist-card" class="playlist-card hidden">
+    <div class="section-header">
+      <h2>YouTube Playlist Detected</h2>
+      <span id="yt-playlist-id" class="playlist-badge"></span>
+    </div>
+    <p class="help-text">Open the desktop picker to select videos, quality preset, and folder.</p>
+    <button id="btn-open-playlist" class="btn btn-primary full-width" type="button">Open Playlist Picker in OpenDM</button>
+  </section>
+
+  <section id="media-card" class="media-card">
     <div class="section-header">
       <h2 id="media-heading">Media on this page</h2>
       <button id="btn-fetch-yt" class="btn btn-primary btn-xs hidden" type="button">Fetch Formats</button>

@@ -140,133 +140,22 @@ void AddUrlDialog::on_ok_clicked() {
     AddUrlResult res;
     res.accepted = true;
     res.url = gtk_editable_get_text(GTK_EDITABLE(entry_url_));
+    size_t u_start = res.url.find_first_not_of(" \t\r\n");
+    if (u_start != std::string::npos) {
+        size_t u_end = res.url.find_last_not_of(" \t\r\n");
+        res.url = res.url.substr(u_start, u_end - u_start + 1);
+    } else {
+        res.url.clear();
+    }
+    if (!res.url.empty() && res.url.find("://") == std::string::npos && res.url.find('.') != std::string::npos) {
+        res.url = "https://" + res.url;
+    }
     res.path = gtk_editable_get_text(GTK_EDITABLE(entry_path_));
     res.start_immediately = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_start_now_));
     res.use_auth = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_auth_));
     if (res.use_auth) {
         res.username = gtk_editable_get_text(GTK_EDITABLE(entry_user_));
         res.password = gtk_editable_get_text(GTK_EDITABLE(entry_pass_));
-    }
-
-    std::string u = res.url;
-    if (YouTubeEngine::is_youtube_url(u)) {
-        // Show lightweight loading dialog
-        GtkWidget* loading_dlg = gtk_window_new();
-        gtk_window_set_title(GTK_WINDOW(loading_dlg), "OpenDM - Analyzing Video");
-        gtk_window_set_modal(GTK_WINDOW(loading_dlg), TRUE);
-        gtk_window_set_transient_for(GTK_WINDOW(loading_dlg), GTK_WINDOW(dialog_));
-        gtk_window_set_default_size(GTK_WINDOW(loading_dlg), 380, 140);
-        gtk_window_set_resizable(GTK_WINDOW(loading_dlg), FALSE);
-
-        GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-        gtk_widget_set_margin_start(box, 20);
-        gtk_widget_set_margin_end(box, 20);
-        gtk_widget_set_margin_top(box, 20);
-        gtk_widget_set_margin_bottom(box, 20);
-        gtk_window_set_child(GTK_WINDOW(loading_dlg), box);
-
-        GtkWidget* spinner = gtk_spinner_new();
-        gtk_spinner_start(GTK_SPINNER(spinner));
-        gtk_widget_set_size_request(spinner, 32, 32);
-        gtk_box_append(GTK_BOX(box), spinner);
-
-        GtkWidget* lbl = gtk_label_new("Resolving YouTube video streams via OpenDM Engine...");
-        gtk_label_set_xalign(GTK_LABEL(lbl), 0.5f);
-        gtk_box_append(GTK_BOX(box), lbl);
-
-        gtk_window_present(GTK_WINDOW(loading_dlg));
-
-        struct WorkerData {
-            AddUrlDialog* self;
-            GtkWidget* loading_dlg;
-            std::string url;
-            std::string path;
-            YouTubeVideoInfo info;
-            std::string err;
-            bool success{false};
-        };
-
-        auto* wd = new WorkerData{this, loading_dlg, res.url, res.path, {}, "", false};
-        std::thread([wd]() {
-            wd->success = YouTubeEngine::extract_video_info(wd->url, wd->info, &wd->err);
-
-            g_idle_add(+[](gpointer p) -> gboolean {
-                auto* d = static_cast<WorkerData*>(p);
-                gtk_window_destroy(GTK_WINDOW(d->loading_dlg));
-
-                if (d->success && d->info.has_playable_formats()) {
-                    GtkWindow* win_parent = d->self->parent_;
-                    auto cb = d->self->callback_;
-                    gtk_window_destroy(GTK_WINDOW(d->self->dialog_));
-                    delete d->self;
-
-                    YouTubeFormatDialog::show(win_parent, d->info, [cb](DownloadInfoAction action, const DownloadPromptInfo& prompt) {
-                        if (action == DownloadInfoAction::CANCEL) return;
-                        AddUrlResult r;
-                        r.accepted = true;
-                        r.url = prompt.url;
-                        r.audio_stream_url = prompt.audio_stream_url;
-                        r.user_agent = prompt.user_agent;
-                        r.path = prompt.destination_dir;
-                        r.filename = prompt.filename;
-                        r.start_immediately = (action == DownloadInfoAction::START_NOW);
-                        r.is_streaming_media = true;
-                        r.file_size = prompt.file_size;
-                        r.bypass_prompt = true;
-                        if (cb) cb(r);
-                    });
-                } else {
-                    // Show error dialog with option to open in browser
-                    GtkWidget* alert = gtk_window_new();
-                    gtk_window_set_title(GTK_WINDOW(alert), "OpenDM - Video Resolution Error");
-                    gtk_window_set_modal(GTK_WINDOW(alert), TRUE);
-                    gtk_window_set_transient_for(GTK_WINDOW(alert), GTK_WINDOW(d->self->dialog_));
-                    gtk_window_set_default_size(GTK_WINDOW(alert), 440, 180);
-                    gtk_window_set_resizable(GTK_WINDOW(alert), FALSE);
-
-                    GtkWidget* abox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-                    gtk_widget_set_margin_start(abox, 16);
-                    gtk_widget_set_margin_end(abox, 16);
-                    gtk_widget_set_margin_top(abox, 16);
-                    gtk_widget_set_margin_bottom(abox, 16);
-                    gtk_window_set_child(GTK_WINDOW(alert), abox);
-
-                    std::string err_msg = "Could not resolve stream URLs using OpenDM Native Processing Engine:\n" +
-                                          (d->err.empty() ? "No playable formats found" : d->err) + "\n\n" +
-                                          "Would you like to open this video in your web browser instead?";
-                    GtkWidget* l = gtk_label_new(err_msg.c_str());
-                    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
-                    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
-                    gtk_box_append(GTK_BOX(abox), l);
-
-                    GtkWidget* bbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-                    gtk_widget_set_halign(bbox, GTK_ALIGN_END);
-                    GtkWidget* btn_open = gtk_button_new_with_label("Open in Browser");
-                    gtk_widget_add_css_class(btn_open, "suggested-action");
-                    GtkWidget* btn_close = gtk_button_new_with_label("Close");
-                    gtk_box_append(GTK_BOX(bbox), btn_open);
-                    gtk_box_append(GTK_BOX(bbox), btn_close);
-                    gtk_box_append(GTK_BOX(abox), bbox);
-
-                    struct AlertCtx { GtkWidget* alert; std::string url; };
-                    auto* actx = new AlertCtx{alert, d->url};
-                    g_signal_connect_swapped(btn_open, "clicked", G_CALLBACK(+[](AlertCtx* ac) {
-                        std::string open_cmd = "xdg-open \"" + ac->url + "\" >/dev/null 2>&1 &";
-                        (void)system(open_cmd.c_str());
-                        gtk_window_destroy(GTK_WINDOW(ac->alert));
-                        delete ac;
-                    }), actx);
-                    g_signal_connect_swapped(btn_close, "clicked", G_CALLBACK(+[](AlertCtx* ac) {
-                        gtk_window_destroy(GTK_WINDOW(ac->alert));
-                        delete ac;
-                    }), actx);
-                    gtk_window_present(GTK_WINDOW(alert));
-                }
-                delete d;
-                return G_SOURCE_REMOVE;
-            }, wd);
-        }).detach();
-        return;
     }
 
     if (callback_) {

@@ -10,6 +10,8 @@ struct CliOptions {
     std::string url;
     std::string path;
     std::string filename;
+    std::string quality;         // e.g. best, 2160p, 1080p, 720p, audio_m4a
+    bool force_playlist{false};  // --playlist: treat watch?v=...&list=... as playlist
     bool start_queue{false};
     bool exit_after_download{false};
     bool add_only{false};       // IDM /a: add without starting

@@ -8,6 +8,7 @@
 #include "win32_properties_dialog.hpp"
 #include "win32_zip_preview_dialog.hpp"
 #include "win32_youtube_format_dialog.hpp"
+#include "win32_youtube_playlist_dialog.hpp"
 #include "win32_grabber_dialog.hpp"
 #include "dpi_helper.hpp"
 #include "win32_assets.hpp"
@@ -23,6 +24,7 @@
 #include <shlwapi.h>
 #include <uxtheme.h>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <algorithm>
 #include <atomic>
@@ -62,22 +64,28 @@ inline std::wstring utf8_to_wide(const std::string& s) {
 
 struct YtWaitModalState {
     HWND hwnd{nullptr};
+    HWND hLbl{nullptr};
     HWND hProgress{nullptr};
     HWND hBtnCancel{nullptr};
     HFONT hFont{nullptr};
     std::shared_ptr<std::atomic<bool>> alive{std::make_shared<std::atomic<bool>>(true)};
+    std::shared_ptr<std::atomic<bool>> cancel_flag{std::make_shared<std::atomic<bool>>(false)};
     bool cancelled{false};
     bool done{false};
     bool ok{false};
     YouTubeVideoInfo info;
+    YouTubePlaylistInfo pl_info;
     std::string error;
 };
 
 struct YtExtractThreadResult {
     bool ok{false};
     YouTubeVideoInfo info;
+    YouTubePlaylistInfo pl_info;
     std::string error;
 };
+
+constexpr UINT WM_APP_YT_PL_PROGRESS = WM_APP + 204;
 
 LRESULT CALLBACK YtWaitWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* state = reinterpret_cast<YtWaitModalState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -89,12 +97,24 @@ LRESULT CALLBACK YtWaitWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             state->hwnd = hwnd;
             return 0;
         }
+        case WM_APP_YT_PL_PROGRESS: {
+            if (state && state->alive && state->alive->load() && state->hLbl && IsWindow(state->hLbl)) {
+                int fetched = static_cast<int>(wParam);
+                int total = static_cast<int>(lParam);
+                std::wstring msg_txt = L"Fetching playlist items: " + std::to_wstring(fetched);
+                if (total > 0) msg_txt += L" / " + std::to_wstring(total);
+                msg_txt += L"...";
+                SetWindowTextW(state->hLbl, msg_txt.c_str());
+            }
+            return 0;
+        }
         case WM_APP_YT_EXTRACT_DONE: {
             std::unique_ptr<YtExtractThreadResult> res(reinterpret_cast<YtExtractThreadResult*>(lParam));
             if (state && state->alive && state->alive->load()) {
                 if (res) {
                     state->ok = res->ok;
                     state->info = std::move(res->info);
+                    state->pl_info = std::move(res->pl_info);
                     state->error = std::move(res->error);
                 }
                 state->done = true;
@@ -104,6 +124,7 @@ LRESULT CALLBACK YtWaitWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         }
         case WM_COMMAND: {
             if (LOWORD(wParam) == IDCANCEL && state) {
+                if (state->cancel_flag) state->cancel_flag->store(true);
                 state->cancelled = true;
                 state->done = true;
                 DestroyWindow(hwnd);
@@ -113,6 +134,7 @@ LRESULT CALLBACK YtWaitWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         }
         case WM_CLOSE: {
             if (state) {
+                if (state->cancel_flag) state->cancel_flag->store(true);
                 state->cancelled = true;
                 state->done = true;
             }
@@ -120,7 +142,10 @@ LRESULT CALLBACK YtWaitWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             return 0;
         }
         case WM_DESTROY: {
-            if (state && state->alive) state->alive->store(false);
+            if (state && state->alive) {
+                if (state->cancel_flag && state->cancelled) state->cancel_flag->store(true);
+                state->alive->store(false);
+            }
             return 0;
         }
         default:
@@ -774,7 +799,7 @@ void Win32MainWindow::refresh_downloads_list() {
 }
 
 void Win32MainWindow::drain_completed_notices() {
-    if (completion_modal_active_ || closing_ || delete_in_progress_) return;
+    if (completion_modal_active_ || closing_ || delete_in_progress_ || prompt_in_progress_) return;
     completion_modal_active_ = true;
     while (!completed_notices_.empty() && !closing_ && hwnd_ && IsWindow(hwnd_)) {
         auto item = std::move(completed_notices_.front());
@@ -820,10 +845,10 @@ bool Win32MainWindow::extract_youtube_with_progress(const std::string& url, YouT
 
     int pad = DpiHelper::scale(16, dpi);
     int cw = dlg_w - pad * 2 - DpiHelper::scale(14, dpi);
-    HWND hLbl = CreateWindowExW(0, L"STATIC", L"Fetching available video and audio streams...",
+    state.hLbl = CreateWindowExW(0, L"STATIC", L"Fetching available video and audio streams...",
         WS_CHILD | WS_VISIBLE, pad, DpiHelper::scale(16, dpi), cw, DpiHelper::scale(20, dpi),
         dlg, nullptr, GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(hLbl, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    SendMessageW(state.hLbl, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
     state.hProgress = CreateWindowExW(0, PROGRESS_CLASSW, L"",
         WS_CHILD | WS_VISIBLE | PBS_MARQUEE,
@@ -840,9 +865,11 @@ bool Win32MainWindow::extract_youtube_with_progress(const std::string& url, YouT
     SendMessageW(state.hBtnCancel, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
     auto alive = state.alive;
-    std::thread([dlg, alive, url]() {
+    auto cancel_flag = state.cancel_flag;
+    QueueManager::instance().track_background_task(std::async(std::launch::async, [dlg, alive, cancel_flag, url]() {
         auto* res = new YtExtractThreadResult();
-        res->ok = YouTubeEngine::extract_video_info(url, res->info, &res->error) && res->info.has_playable_formats();
+        res->ok = YouTubeEngine::extract_video_info(url, res->info, &res->error, cancel_flag.get()) &&
+                  res->info.has_playable_formats();
         if (alive->load() && IsWindow(dlg)) {
             if (!PostMessageW(dlg, WM_APP_YT_EXTRACT_DONE, 0, reinterpret_cast<LPARAM>(res))) {
                 delete res;
@@ -850,7 +877,7 @@ bool Win32MainWindow::extract_youtube_with_progress(const std::string& url, YouT
         } else {
             delete res;
         }
-    }).detach();
+    }));
 
     bring_popup_to_foreground(dlg, dialog_owner == nullptr);
     run_modal_loop(dlg, dialog_owner, state.done);
@@ -861,6 +888,97 @@ bool Win32MainWindow::extract_youtube_with_progress(const std::string& url, YouT
         return false;
     }
     out_info = std::move(state.info);
+    out_err = std::move(state.error);
+    return state.ok;
+}
+
+bool Win32MainWindow::extract_youtube_playlist_with_progress(const std::string& url, YouTubePlaylistInfo& out_info, std::string& out_err) {
+    YtWaitModalState state;
+    UINT dpi = DpiHelper::get_dpi(hwnd_);
+    state.hFont = DpiHelper::create_font(9, FW_NORMAL, false, dpi);
+
+    static bool s_reg = false;
+    const wchar_t* cls = L"OpenDM_YtWaitModal";
+    if (!s_reg) {
+        WNDCLASSEXW wc = {sizeof(WNDCLASSEXW)};
+        wc.lpfnWndProc = YtWaitWndProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = cls;
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        RegisterClassExW(&wc);
+        s_reg = true;
+    }
+
+    HWND dialog_owner = (hwnd_ && IsWindow(hwnd_) && IsWindowVisible(hwnd_) &&
+                         !IsIconic(hwnd_) && GetForegroundWindow() == hwnd_)
+        ? hwnd_
+        : nullptr;
+
+    int dlg_w = DpiHelper::scale(360, dpi);
+    int dlg_h = DpiHelper::scale(145, dpi);
+    int x = 0, y = 0;
+    compute_centered_pos(dialog_owner, dlg_w, dlg_h, x, y);
+
+    DWORD wait_ex = WS_EX_DLGMODALFRAME | (dialog_owner ? 0 : (WS_EX_TOPMOST | WS_EX_APPWINDOW));
+    HWND dlg = CreateWindowExW(
+        wait_ex, cls, L"OpenDM - Analyzing YouTube Playlist",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        x, y, dlg_w, dlg_h, dialog_owner, nullptr, GetModuleHandleW(nullptr), &state);
+
+    int pad = DpiHelper::scale(16, dpi);
+    int cw = dlg_w - pad * 2 - DpiHelper::scale(14, dpi);
+    state.hLbl = CreateWindowExW(0, L"STATIC", L"Fetching playlist items from YouTube...",
+        WS_CHILD | WS_VISIBLE, pad, DpiHelper::scale(16, dpi), cw, DpiHelper::scale(20, dpi),
+        dlg, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hLbl, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+
+    state.hProgress = CreateWindowExW(0, PROGRESS_CLASSW, L"",
+        WS_CHILD | WS_VISIBLE | PBS_MARQUEE,
+        pad, DpiHelper::scale(42, dpi), cw, DpiHelper::scale(18, dpi),
+        dlg, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hProgress, PBM_SETMARQUEE, TRUE, 30);
+
+    int btn_w = DpiHelper::scale(84, dpi);
+    int btn_h = DpiHelper::scale(24, dpi);
+    state.hBtnCancel = CreateWindowExW(0, L"BUTTON", L"Cancel",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        (dlg_w - btn_w) / 2, DpiHelper::scale(74, dpi), btn_w, btn_h,
+        dlg, (HMENU)IDCANCEL, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hBtnCancel, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+
+    auto alive = state.alive;
+    auto cancel_flag = state.cancel_flag;
+    QueueManager::instance().track_background_task(std::async(std::launch::async, [dlg, alive, cancel_flag, url]() {
+        auto* res = new YtExtractThreadResult();
+        res->ok = YouTubeEngine::extract_playlist_info(
+            url, res->pl_info, &res->error,
+            [dlg, alive, cancel_flag](int fetched, int total) -> bool {
+                if (cancel_flag->load()) return false;
+                if (alive->load() && IsWindow(dlg)) {
+                    PostMessageW(dlg, WM_APP_YT_PL_PROGRESS, static_cast<WPARAM>(fetched), static_cast<LPARAM>(total));
+                }
+                return alive->load();
+            },
+            cancel_flag.get());
+        if (alive->load() && IsWindow(dlg)) {
+            if (!PostMessageW(dlg, WM_APP_YT_EXTRACT_DONE, 0, reinterpret_cast<LPARAM>(res))) {
+                delete res;
+            }
+        } else {
+            delete res;
+        }
+    }));
+
+    bring_popup_to_foreground(dlg, dialog_owner == nullptr);
+    run_modal_loop(dlg, dialog_owner, state.done);
+    if (state.hFont) DeleteObject(state.hFont);
+
+    if (state.cancelled) {
+        out_err = "Cancelled";
+        return false;
+    }
+    out_info = std::move(state.pl_info);
     out_err = std::move(state.error);
     return state.ok;
 }
@@ -921,10 +1039,30 @@ void Win32MainWindow::update_toolbar_sensitivity() {
 }
 
 void Win32MainWindow::add_download_url(const std::string& url, const std::string& path,
-                                       const std::string& filename, bool start_now) {
+                                       const std::string& filename, bool start_now,
+                                       bool force_playlist) {
     if (url.empty()) return;
 
     if (!start_now) {
+        if (YouTubeEngine::is_pure_playlist_url(url) ||
+            (force_playlist && YouTubeEngine::is_playlist_url(url))) {
+            YouTubePlaylistInfo pl_info;
+            std::string err;
+            std::string pl_target_url = YouTubeEngine::is_pure_playlist_url(url)
+                ? url
+                : ("https://www.youtube.com/playlist?list=" + YouTubeEngine::extract_playlist_id(url));
+            if (extract_youtube_playlist_with_progress(pl_target_url, pl_info, err)) {
+                PlaylistEnqueueRequest pl_req;
+                pl_req.playlist_id = pl_info.playlist_id;
+                pl_req.playlist_title = pl_info.title;
+                pl_req.items = std::move(pl_info.items);
+                pl_req.base_dir = path;
+                pl_req.add_only = true;
+                QueueManager::instance().enqueue_youtube_playlist(pl_req);
+                refresh_downloads_list();
+            }
+            return;
+        }
         std::string fn = filename.empty()
             ? DownloadSession::extract_filename_from_url(url)
             : DownloadSession::sanitize_filename(DownloadSession::url_decode(filename));
@@ -950,6 +1088,7 @@ void Win32MainWindow::add_download_url(const std::string& url, const std::string
         : DownloadSession::sanitize_filename(DownloadSession::url_decode(filename));
     info.destination_dir = path;
     info.category = QueueManager::detect_category(info.filename);
+    info.force_playlist = force_playlist;
 
     prompt_download(info);
 }
@@ -982,13 +1121,90 @@ void Win32MainWindow::prompt_download(const DownloadPromptInfo& info) {
             ? hwnd_
             : nullptr;
 
-        if (YouTubeEngine::is_youtube_url(target_info.url) && target_info.audio_stream_url.empty()) {
+        const auto yt_kind = target_info.audio_stream_url.empty()
+            ? YouTubeEngine::classify_url(target_info.url)
+            : YouTubeUrlKind::NOT_YOUTUBE;
+
+        if (yt_kind == YouTubeUrlKind::UNSUPPORTED_MIX ||
+            yt_kind == YouTubeUrlKind::UNSUPPORTED_PRIVATE) {
+            std::wstring msg = (yt_kind == YouTubeUrlKind::UNSUPPORTED_MIX)
+                ? L"Dynamic YouTube Mix playlists (RD...) are infinite streams and cannot be downloaded as playlists."
+                : L"Private account playlists (Watch Later / Liked Videos) require login and are not supported.";
+            MessageBoxW(dialog_owner, msg.c_str(), L"Unsupported YouTube Playlist", MB_OK | MB_ICONINFORMATION);
+            while (!prompt_queue_.empty()) {
+                local_batch.push_back(std::move(prompt_queue_.front()));
+                prompt_queue_.pop_front();
+            }
+            continue;
+        }
+
+        bool open_playlist_picker = (yt_kind == YouTubeUrlKind::PURE_PLAYLIST) ||
+                                    (yt_kind == YouTubeUrlKind::VIDEO_IN_PLAYLIST && target_info.force_playlist);
+        std::string playlist_url_for_picker = (yt_kind == YouTubeUrlKind::VIDEO_IN_PLAYLIST)
+            ? ("https://www.youtube.com/playlist?list=" + YouTubeEngine::extract_playlist_id(target_info.url))
+            : target_info.url;
+
+        if (!open_playlist_picker &&
+            (yt_kind == YouTubeUrlKind::SINGLE_VIDEO || yt_kind == YouTubeUrlKind::VIDEO_IN_PLAYLIST) &&
+            target_info.audio_stream_url.empty()) {
+            std::string offer_pl_id = (yt_kind == YouTubeUrlKind::VIDEO_IN_PLAYLIST && !target_info.prefer_single_video)
+                ? YouTubeEngine::extract_playlist_id(target_info.url)
+                : "";
             YouTubeVideoInfo yt_info;
             std::string err;
             if (!extract_youtube_with_progress(target_info.url, yt_info, err)) {
                 if (err != "Cancelled") {
-                    std::wstring msg = utf8_to_wide(err.empty() ? "Could not extract playable YouTube formats." : ("YouTube extraction failed:\n" + err));
-                    MessageBoxW(dialog_owner, msg.c_str(), L"YouTube Error", MB_OK | MB_ICONWARNING);
+                    if (!offer_pl_id.empty()) {
+                        std::wstring msg = utf8_to_wide(
+                            (err.empty() ? "Could not extract this video." : ("Video extraction failed:\n" + err)) +
+                            "\n\nWould you like to open the full YouTube playlist instead?");
+                        if (MessageBoxW(dialog_owner, msg.c_str(), L"YouTube Playlist Detected", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                            open_playlist_picker = true;
+                            playlist_url_for_picker = "https://www.youtube.com/playlist?list=" + offer_pl_id;
+                        }
+                    } else {
+                        std::wstring msg = utf8_to_wide(err.empty() ? "Could not extract playable YouTube formats." : ("YouTube extraction failed:\n" + err));
+                        MessageBoxW(dialog_owner, msg.c_str(), L"YouTube Error", MB_OK | MB_ICONWARNING);
+                    }
+                }
+                if (!open_playlist_picker) {
+                    while (!prompt_queue_.empty()) {
+                        local_batch.push_back(std::move(prompt_queue_.front()));
+                        prompt_queue_.pop_front();
+                    }
+                    continue;
+                }
+            } else {
+                auto yt_res = Win32YoutubeFormatDialog::show(dialog_owner, yt_info, offer_pl_id);
+                if (yt_res.switch_to_playlist && !offer_pl_id.empty()) {
+                    open_playlist_picker = true;
+                    playlist_url_for_picker = "https://www.youtube.com/playlist?list=" + offer_pl_id;
+                } else {
+                    if (!yt_res.accepted) {
+                        while (!prompt_queue_.empty()) {
+                            local_batch.push_back(std::move(prompt_queue_.front()));
+                            prompt_queue_.pop_front();
+                        }
+                        continue;
+                    }
+                    target_info.url = yt_res.video_url;
+                    target_info.filename = yt_res.filename;
+                    target_info.audio_stream_url = yt_res.audio_url;
+                    target_info.user_agent = yt_res.user_agent;
+                    target_info.is_streaming_media = yt_res.is_muxed;
+                    target_info.category = "Video";
+                    target_info.referer = "https://www.youtube.com/";
+                }
+            }
+        }
+
+        if (open_playlist_picker) {
+            YouTubePlaylistInfo pl_info;
+            std::string pl_err;
+            if (!extract_youtube_playlist_with_progress(playlist_url_for_picker, pl_info, pl_err)) {
+                if (pl_err != "Cancelled") {
+                    std::wstring msg = utf8_to_wide(pl_err.empty() ? "Could not extract YouTube playlist." : ("YouTube playlist extraction failed:\n" + pl_err));
+                    MessageBoxW(dialog_owner, msg.c_str(), L"YouTube Playlist Error", MB_OK | MB_ICONWARNING);
                 }
                 while (!prompt_queue_.empty()) {
                     local_batch.push_back(std::move(prompt_queue_.front()));
@@ -996,21 +1212,25 @@ void Win32MainWindow::prompt_download(const DownloadPromptInfo& info) {
                 }
                 continue;
             }
-            auto yt_res = Win32YoutubeFormatDialog::show(dialog_owner, yt_info);
-            if (!yt_res.accepted) {
-                while (!prompt_queue_.empty()) {
-                    local_batch.push_back(std::move(prompt_queue_.front()));
-                    prompt_queue_.pop_front();
-                }
-                continue;
+            auto pl_res = Win32YoutubePlaylistDialog::show(dialog_owner, pl_info);
+            if (pl_res.accepted && !pl_res.selected_items.empty()) {
+                PlaylistEnqueueRequest pl_req;
+                pl_req.playlist_id = pl_info.playlist_id;
+                pl_req.playlist_title = pl_info.title;
+                pl_req.items = std::move(pl_res.selected_items);
+                pl_req.quality = pl_res.quality;
+                pl_req.base_dir = pl_res.destination_dir;
+                pl_req.create_subfolder = pl_res.create_subfolder;
+                pl_req.prefix_index = pl_res.prefix_index;
+                pl_req.add_only = pl_res.add_only;
+                QueueManager::instance().enqueue_youtube_playlist(pl_req);
+                refresh_downloads_list();
             }
-            target_info.url = yt_res.video_url;
-            target_info.filename = yt_res.filename;
-            target_info.audio_stream_url = yt_res.audio_url;
-            target_info.user_agent = yt_res.user_agent;
-            target_info.is_streaming_media = yt_res.is_muxed;
-            target_info.category = "Video";
-            target_info.referer = "https://www.youtube.com/";
+            while (!prompt_queue_.empty()) {
+                local_batch.push_back(std::move(prompt_queue_.front()));
+                prompt_queue_.pop_front();
+            }
+            continue;
         }
 
         if (target_info.filename.empty() || target_info.filename == "download.bin") {

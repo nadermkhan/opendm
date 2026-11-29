@@ -114,6 +114,7 @@ function renderMediaList(items, isYouTube) {
             pageUrl: currentState?.tabUrl || "",
             pageTitle: currentState?.pageTitle || "",
             referer: item.referer || currentState?.tabUrl || "",
+            preferSingleVideo: Boolean(currentState?.isYouTube && !item.isPlaylist),
           });
           showFeedback(resp?.status === "error" ? resp.message || "Transfer failed" : "Sent to OpenDM");
         },
@@ -168,7 +169,16 @@ async function init() {
     el("site-toggle-row").classList.add("hidden");
   }
 
-  renderMediaList(currentState.media, currentState.isYouTube);
+  if (currentState.isYouTubePlaylist) {
+    el("yt-playlist-card").classList.remove("hidden");
+    el("yt-playlist-id").textContent = currentState.playlistId || "";
+  }
+
+  if (currentState.isYouTubePurePlaylist) {
+    el("media-card").classList.add("hidden");
+  } else {
+    renderMediaList(currentState.media, currentState.isYouTube);
+  }
 
   el("chk-enabled").addEventListener("change", async (e) => {
     await sendBg({ type: "OPENDM_UPDATE_SETTINGS", patch: { enabled: e.target.checked } });
@@ -195,6 +205,23 @@ async function init() {
   });
 
   el("btn-fetch-yt").addEventListener("click", fetchYouTubeFormats);
+
+  el("btn-open-playlist").addEventListener("click", async () => {
+    const btn = el("btn-open-playlist");
+    btn.disabled = true;
+    showFeedback("Opening Playlist Picker in OpenDM...");
+    try {
+      const resp = await sendBg({
+        type: "OPENDM_DOWNLOAD_PLAYLIST",
+        playlistId: currentState?.playlistId || "",
+        pageUrl: currentState?.tabUrl || "",
+        pageTitle: currentState?.pageTitle || "",
+      });
+      showFeedback(resp?.status === "error" ? resp.message || "Playlist transfer failed" : "Playlist Picker opened in OpenDM");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   el("btn-download-all").addEventListener("click", async () => {
     showFeedback("Scanning page links...");

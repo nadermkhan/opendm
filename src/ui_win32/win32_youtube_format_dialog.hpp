@@ -9,6 +9,7 @@ namespace win32 {
 
 struct YoutubeFormatResult {
     bool accepted{false};
+    bool switch_to_playlist{false};
     std::string video_url;
     std::string audio_url;
     std::string filename;
@@ -18,7 +19,7 @@ struct YoutubeFormatResult {
 
 class Win32YoutubeFormatDialog {
 public:
-    static YoutubeFormatResult show(HWND parent, const YouTubeVideoInfo& info);
+    static YoutubeFormatResult show(HWND parent, const YouTubeVideoInfo& info, const std::string& playlist_id = "");
 };
 
 } // namespace win32

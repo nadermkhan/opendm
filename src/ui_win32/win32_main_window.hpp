@@ -25,7 +25,8 @@ public:
     HWND get_hwnd() const { return hwnd_; }
 
     void add_download_url(const std::string& url, const std::string& path = "",
-                          const std::string& filename = "", bool start_now = true);
+                          const std::string& filename = "", bool start_now = true,
+                          bool force_playlist = false);
     void prompt_download(const DownloadPromptInfo& info);
     // Thread-safe: queues a download prompt to be shown on the UI thread.
     void post_prompt_download(const DownloadPromptInfo& info);
@@ -72,6 +73,7 @@ private:
     void apply_dpi_scaling(UINT new_dpi);
     void drain_completed_notices();
     bool extract_youtube_with_progress(const std::string& url, struct YouTubeVideoInfo& out_info, std::string& out_err);
+    bool extract_youtube_playlist_with_progress(const std::string& url, struct YouTubePlaylistInfo& out_info, std::string& out_err);
 
     HINSTANCE hInstance_{nullptr};
     HWND hwnd_{nullptr};

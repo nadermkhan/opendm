@@ -71,6 +71,12 @@ public:
         return audio_stream_url_;
     }
 
+    // Lazy YouTube playlist source metadata (resolved just-in-time in run_session)
+    void set_youtube_lazy_source(const std::string& video_id, const std::string& quality_preset);
+    std::string get_youtube_video_id() const;
+    std::string get_youtube_quality_preset() const;
+    bool has_youtube_lazy_source() const;
+
     // Lifecycle
     bool start();
     void pause();
@@ -132,7 +138,9 @@ public:
 
 private:
     void run_session();
-    bool probe_resource(bool* out_identity_changed = nullptr);
+    bool probe_resource(bool* out_identity_changed = nullptr, long* out_http_code = nullptr);
+    bool resolve_youtube_lazy_streams(bool force_refresh, std::string* out_err = nullptr);
+    std::string get_active_transfer_url() const;
     void download_chunk_worker(int chunk_id);
     void dynamic_split_loop();
     void assemble_file();
@@ -161,8 +169,15 @@ private:
     std::string last_modified_;
     bool custom_filename_set_{false};
     std::string audio_stream_url_;
+    std::string yt_video_id_;
+    std::string yt_quality_preset_;
+    int yt_video_itag_{0};
+    int yt_audio_itag_{0};
+    int64_t yt_audio_expected_size_{0};
 
     std::atomic<bool> audio_download_complete_{false};
+    std::atomic<bool> yt_cancel_requested_{false};
+    std::atomic<long> last_worker_http_code_{0};
     std::atomic<SessionStatus> status_{SessionStatus::IDLE};
     std::atomic<bool> stop_requested_{false};
     std::atomic<bool> pause_requested_{false};

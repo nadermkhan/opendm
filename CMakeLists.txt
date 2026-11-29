@@ -94,6 +94,7 @@ if(WIN32)
         src/ui_win32/win32_properties_dialog.cpp
         src/ui_win32/win32_zip_preview_dialog.cpp
         src/ui_win32/win32_youtube_format_dialog.cpp
+        src/ui_win32/win32_youtube_playlist_dialog.cpp
         src/ui_win32/win32_grabber_dialog.cpp
         src/ui_win32/win32_main_window.cpp
         src/ui_win32/opendm.rc
@@ -127,6 +128,7 @@ else()
         src/ui/properties_dialog.cpp
         src/ui/zip_preview_dialog.cpp
         src/ui/youtube_format_dialog.cpp
+        src/ui/youtube_playlist_dialog.cpp
         src/ui/grabber_dialog.cpp
         src/ui/main_window.cpp
         src/main.cpp
@@ -209,8 +211,16 @@ target_link_libraries(test_youtube_engine PRIVATE
 )
 add_test(NAME YouTubeEngineTest COMMAND test_youtube_engine)
 
+add_executable(test_youtube_playlist
+    tests/test_youtube_playlist.cpp
+)
+target_link_libraries(test_youtube_playlist PRIVATE
+    opendm_core
+)
+add_test(NAME YouTubePlaylistTest COMMAND test_youtube_playlist)
+
 # Ensure assertions remain enabled in test suites across all build types
-foreach(test_tgt test_chunk_manager test_zip_previewer test_media_muxer test_integration test_dash_parser test_session_pause test_youtube_engine)
+foreach(test_tgt test_chunk_manager test_zip_previewer test_media_muxer test_integration test_dash_parser test_session_pause test_youtube_engine test_youtube_playlist)
     target_compile_options(${test_tgt} PRIVATE -UNDEBUG)
     if(WIN32)
         target_link_libraries(${test_tgt} PRIVATE ws2_32 shlwapi)

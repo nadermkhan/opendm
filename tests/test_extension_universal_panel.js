@@ -218,9 +218,9 @@ setTimeout(() => {
   assert.strictEqual(host.parentNode, mockDoc.body, "Host must return to document.body after exiting fullscreen");
   console.log("[PASS] Fullscreen reparenting verified");
 
-  // YouTube extract_youtube quality menu + direct URL fallback test
+  // YouTube extract_youtube quality menu + canonical watch + playlist trigger test
   mockWin.location.hostname = "www.youtube.com";
-  mockWin.location.href = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  mockWin.location.href = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLTestPlaylist123";
   mockDoc.title = "Rick Astley - YouTube";
   menu.style.display = "none";
   bar.dispatch("click", { stopPropagation: () => {} });
@@ -231,11 +231,24 @@ setTimeout(() => {
     const itemsText = menu.children.map((c) => c.children[0]?.textContent || "");
     assert(itemsText.some((t) => t.includes("1080p")), "YouTube menu must display extracted format");
     assert(itemsText.some((t) => t.includes("Open video in OpenDM")), "YouTube menu must include direct fallback");
+    assert(itemsText.some((t) => t.includes("Open Playlist in OpenDM")), "YouTube menu must include playlist trigger when list= present");
+
+    const plBtn = menu.children.find((c) => (c.children[0]?.textContent || "").includes("Open Playlist in OpenDM"));
+    plBtn.dispatch("click", { stopPropagation: () => {} });
+    const plDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
+    assert(plDl && plDl.url === "https://www.youtube.com/playlist?list=PLTestPlaylist123" && plDl.preferSingleVideo === false,
+      "Clicking playlist item must send canonical playlist URL with preferSingleVideo=false");
+
+    const directBtn = menu.children.find((c) => (c.children[0]?.textContent || "").includes("Open video in OpenDM"));
+    directBtn.dispatch("click", { stopPropagation: () => {} });
+    const directDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
+    assert(directDl && directDl.url === "https://www.youtube.com/watch?v=dQw4w9WgXcQ" && directDl.preferSingleVideo === true,
+      "Direct fallback must canonicalize to single watch URL with preferSingleVideo=true");
 
     menu.children[0].dispatch("click", { stopPropagation: () => {} });
     const ytDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
     assert(ytDl && ytDl.audioUrl && ytDl.audioUrl.includes("itag=140"), "Muxed YT option must pass clean separate audioUrl");
-    console.log("[PASS] YouTube native extraction dropdown & dual-stream dispatch verified");
+    console.log("[PASS] YouTube native extraction dropdown, dual-stream & playlist dispatch verified");
     console.log("All OpenDM Media Hover Panel tests passed!");
   }, 20);
 }, 75);

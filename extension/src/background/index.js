@@ -13,7 +13,14 @@ import {
   storageSessionSet,
   tabsSendMessage,
 } from "../shared/ext_api.js";
-import { extractYouTubeVideoId, getHostname, isYouTubePageUrl } from "../shared/filter_rules.js";
+import {
+  extractYouTubePlaylistId,
+  extractYouTubeVideoId,
+  getHostname,
+  isYouTubePageUrl,
+  isYouTubePlaylistUrl,
+  isYouTubePurePlaylistUrl,
+} from "../shared/filter_rules.js";
 import {
   NATIVE_HOST_NAME,
   buildDownloadBatch,
@@ -21,6 +28,7 @@ import {
   buildHostPing,
   buildInterceptDownload,
   buildLaunchApp,
+  buildPromptYouTubePlaylist,
 } from "../shared/protocol.js";
 import { initChromiumInterception } from "./intercept_chromium.js";
 import { initFirefoxInterception } from "./intercept_firefox.js";
@@ -41,6 +49,7 @@ const MENU_IDS = Object.freeze({
   DOWNLOAD_MEDIA: "opendm_download_media",
   DOWNLOAD_SELECTED: "opendm_download_selected",
   DOWNLOAD_ALL: "opendm_download_all",
+  DOWNLOAD_YT_PLAYLIST: "opendm_download_yt_playlist",
 });
 
 const YT_CACHE_SESSION_KEY = "opendm_yt_cache_v1";
@@ -73,6 +82,12 @@ async function setupContextMenus() {
       id: MENU_IDS.DOWNLOAD_ALL,
       title: getMsg("menu_download_all", "Download all links with OpenDM"),
       contexts: ["page"],
+    },
+    {
+      id: MENU_IDS.DOWNLOAD_YT_PLAYLIST,
+      title: getMsg("menu_download_yt_playlist", "Download YouTube playlist with OpenDM"),
+      contexts: ["page"],
+      documentUrlPatterns: ["*://*.youtube.com/*", "*://youtube.com/*"],
     },
   ];
   for (const spec of items) {
@@ -135,6 +150,7 @@ async function handleExplicitDownload(opts) {
     isUserAction: true,
     noPrompt: Boolean(opts.noPrompt),
     addOnly: Boolean(opts.addOnly),
+    preferSingleVideo: Boolean(opts.preferSingleVideo),
   });
   return sendNativeMessage(NATIVE_HOST_NAME, payload);
 }
@@ -203,6 +219,15 @@ ext.contextMenus?.onClicked?.addListener((info, tab) => {
       await handleScanAndBatchDownload(tab, true);
     } else if (info.menuItemId === MENU_IDS.DOWNLOAD_ALL && tab) {
       await handleScanAndBatchDownload(tab, false);
+    } else if (info.menuItemId === MENU_IDS.DOWNLOAD_YT_PLAYLIST) {
+      const targetUrl = info.pageUrl || tab?.url || "";
+      const pid = extractYouTubePlaylistId(targetUrl);
+      if (pid && isYouTubePlaylistUrl(targetUrl)) {
+        await sendNativeMessage(
+          NATIVE_HOST_NAME,
+          buildPromptYouTubePlaylist(pid, targetUrl, tab?.title || "")
+        );
+      }
     }
   })().catch(() => {});
 });
@@ -256,6 +281,9 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
           siteDisabled: disabled,
           isYouTube: isYouTubePageUrl(tabUrl),
           videoId: extractYouTubeVideoId(tabUrl),
+          playlistId: isYouTubePlaylistUrl(tabUrl) ? extractYouTubePlaylistId(tabUrl) : "",
+          isYouTubePlaylist: isYouTubePlaylistUrl(tabUrl),
+          isYouTubePurePlaylist: isYouTubePurePlaylistUrl(tabUrl),
           media,
           hostStatus,
         });
@@ -275,6 +303,9 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
           media,
           isYouTube: isYouTubePageUrl(pageUrl),
           videoId: extractYouTubeVideoId(pageUrl),
+          playlistId: isYouTubePlaylistUrl(pageUrl) ? extractYouTubePlaylistId(pageUrl) : "",
+          isYouTubePlaylist: isYouTubePlaylistUrl(pageUrl),
+          isYouTubePurePlaylist: isYouTubePurePlaylistUrl(pageUrl),
         });
         break;
       }
@@ -327,10 +358,30 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
             referer: msg.referer || "",
             noPrompt: Boolean(msg.noPrompt),
             addOnly: Boolean(msg.addOnly),
+            preferSingleVideo: Boolean(msg.preferSingleVideo),
           });
           sendResponse(resp);
         } catch (err) {
           sendResponse({ status: "error", message: err?.message || "Download handoff failed" });
+        }
+        break;
+      }
+
+      case "OPENDM_DOWNLOAD_PLAYLIST": {
+        try {
+          const pageUrl = msg.pageUrl || sender?.tab?.url || "";
+          const pid = msg.playlistId || extractYouTubePlaylistId(pageUrl);
+          if (!pid) {
+            sendResponse({ status: "error", message: "No downloadable YouTube playlist detected" });
+            break;
+          }
+          const resp = await sendNativeMessage(
+            NATIVE_HOST_NAME,
+            buildPromptYouTubePlaylist(pid, pageUrl, msg.pageTitle || sender?.tab?.title || "")
+          );
+          sendResponse(resp);
+        } catch (err) {
+          sendResponse({ status: "error", message: err?.message || "Playlist handoff failed" });
         }
         break;
       }

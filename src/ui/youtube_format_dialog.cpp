@@ -18,13 +18,15 @@ std::string get_default_downloads_folder() {
 
 } // namespace
 
-void YouTubeFormatDialog::show(GtkWindow* parent, const YouTubeVideoInfo& info, Callback callback) {
-    auto* dlg = new YouTubeFormatDialog(parent, info, callback);
+void YouTubeFormatDialog::show(GtkWindow* parent, const YouTubeVideoInfo& info, Callback callback,
+                               SwitchPlaylistCallback on_switch_playlist) {
+    auto* dlg = new YouTubeFormatDialog(parent, info, std::move(callback), std::move(on_switch_playlist));
     dlg->setup_ui();
 }
 
-YouTubeFormatDialog::YouTubeFormatDialog(GtkWindow* parent, const YouTubeVideoInfo& info, Callback callback)
-    : parent_(parent), info_(info), callback_(callback) {
+YouTubeFormatDialog::YouTubeFormatDialog(GtkWindow* parent, const YouTubeVideoInfo& info, Callback callback,
+                                         SwitchPlaylistCallback on_switch_playlist)
+    : parent_(parent), info_(info), callback_(std::move(callback)), on_switch_playlist_(std::move(on_switch_playlist)) {
     build_quality_options();
 }
 
@@ -251,10 +253,21 @@ void YouTubeFormatDialog::setup_ui() {
         self->on_quality_changed();
     }), this);
 
-    // Buttons: Download, Download Later, Cancel
+    // Buttons: Optional Playlist switch, Download, Download Later, Cancel
     GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(btn_box, GTK_ALIGN_END);
     gtk_widget_set_margin_top(btn_box, 10);
+
+    if (on_switch_playlist_) {
+        GtkWidget* btn_pl = gtk_button_new_with_label("Download Playlist...");
+        gtk_box_append(GTK_BOX(btn_box), btn_pl);
+        g_signal_connect_swapped(btn_pl, "clicked", G_CALLBACK(+[](YouTubeFormatDialog* self) {
+            auto sw_cb = std::move(self->on_switch_playlist_);
+            gtk_window_destroy(GTK_WINDOW(self->dialog_));
+            delete self;
+            if (sw_cb) sw_cb();
+        }), this);
+    }
 
     GtkWidget* btn_download = gtk_button_new_with_label("Download");
     gtk_widget_add_css_class(btn_download, "suggested-action");

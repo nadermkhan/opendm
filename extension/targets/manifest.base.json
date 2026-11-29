@@ -4,6 +4,8 @@
   "short_name": "OpenDM",
   "version": "1.0.0",
   "description": "__MSG_extension_desc__",
+  "author": "Nader Mahbub Khan",
+  "homepage_url": "https://github.com/nadermkhan/opendm",
   "default_locale": "en",
   "icons": {
     "16": "images/logo16.png",

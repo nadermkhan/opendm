@@ -23,6 +23,12 @@ CliOptions CliParser::parse(int argc, char* argv[]) {
             if (i + 1 < argc) {
                 opts.filename = argv[++i];
             }
+        } else if (arg == "--quality") {
+            if (i + 1 < argc) {
+                opts.quality = argv[++i];
+            }
+        } else if (arg == "--playlist") {
+            opts.force_playlist = true;
         } else if (arg == "-s" || arg == "/s" || arg == "--start-queue") {
             opts.start_queue = true;
         } else if (arg == "-q" || arg == "/q" || arg == "--quit-after") {
@@ -88,6 +94,8 @@ void CliParser::print_help(const char* program_name) {
               << "  -d, /d <URL>             Download URL\n"
               << "  -p, /p <PATH>            Destination directory path\n"
               << "  -f, /f <FILENAME>        Output file name\n"
+              << "  --quality <PRESET>       YouTube quality (best, 2160p, 1440p, 1080p, 720p, 480p, 360p, audio_m4a)\n"
+              << "  --playlist               Download full playlist when URL contains both video and list=\n"
               << "  -a, /a                   Add URL to download queue without starting\n"
               << "  -s, /s                   Start queue processing immediately\n"
               << "  -q, /q                   Exit OpenDM after download completes\n"

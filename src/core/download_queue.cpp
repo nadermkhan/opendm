@@ -8,9 +8,12 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <random>
 #include <regex>
 #include <sstream>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -767,6 +770,155 @@ bool QueueManager::load_from_file(const std::string& filepath) {
     }
 
     return true;
+}
+
+PlaylistEnqueueResult QueueManager::enqueue_youtube_playlist(const PlaylistEnqueueRequest& req) {
+    PlaylistEnqueueResult res;
+    const bool is_audio = (req.quality == YouTubeQualityPreset::AUDIO_BEST_M4A);
+    const std::string ext = is_audio ? ".m4a" : ".mp4";
+    const std::string category = is_audio ? "Music" : "Video";
+
+    std::string root_dir = req.base_dir;
+    if (root_dir.empty()) {
+        std::string def_dir = get_default_save_dir();
+        if (def_dir.empty()) def_dir = sys::get_downloads_dir_utf8();
+        root_dir = sys::path_to_utf8(sys::path_from_utf8(def_dir) / category);
+    }
+
+    fs::path target_p = sys::path_from_utf8(root_dir);
+    if (req.create_subfolder) {
+        std::string pl_folder = DownloadSession::sanitize_filename(req.playlist_title);
+        if (pl_folder.empty() || pl_folder == "download.bin") {
+            pl_folder = !req.playlist_id.empty() ? ("YouTube_Playlist_" + req.playlist_id) : "YouTube_Playlist";
+        }
+        target_p = target_p / sys::path_from_utf8(pl_folder);
+    }
+
+    std::error_code ec;
+    fs::create_directories(target_p, ec);
+    res.target_dir = sys::path_to_utf8(target_p);
+
+    DownloadQueue& main_q = get_main_queue();
+
+    // Collect already-queued video IDs targeting the same directory + normalize paths
+    std::unordered_set<std::string> queued_vids;
+    std::unordered_set<std::string> reserved_names_lower;
+    fs::path norm_target = target_p.lexically_normal();
+
+    for (const auto& existing : main_q.get_all_sessions()) {
+        if (!existing) continue;
+        std::string existing_vid = existing->get_youtube_video_id();
+        fs::path ex_parent = sys::path_from_utf8(existing->get_destination_path()).parent_path().lexically_normal();
+        if (ex_parent == norm_target) {
+            if (!existing_vid.empty()) {
+                queued_vids.insert(existing_vid);
+            }
+            reserved_names_lower.insert(sys::ascii_tolower(existing->get_filename()));
+        }
+    }
+
+    if (fs::exists(target_p, ec)) {
+        for (const auto& entry : fs::directory_iterator(target_p, ec)) {
+            if (entry.is_regular_file(ec)) {
+                reserved_names_lower.insert(sys::ascii_tolower(sys::path_to_utf8(entry.path().filename())));
+            }
+        }
+    }
+
+    int max_index = static_cast<int>(req.items.size());
+    for (const auto& item : req.items) {
+        if (item.index > max_index) max_index = item.index;
+    }
+    int pad_width = 3;
+    for (int v = max_index; v >= 1000; v /= 10) {
+        pad_width++;
+    }
+
+    const size_t conns = req.max_connections > 0 ? req.max_connections : get_default_max_connections();
+    const std::string preset_str = quality_preset_to_string(req.quality);
+
+    static std::atomic<uint64_t> seq_counter{1};
+    static std::mutex rng_mutex;
+    static std::mt19937_64 rng([]() {
+        std::random_device rd;
+        return (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+    }());
+
+    auto make_unique_id = [&]() -> std::string {
+        uint64_t rand_bits = 0;
+        {
+            std::lock_guard<std::mutex> lock(rng_mutex);
+            rand_bits = rng();
+        }
+        std::ostringstream oss;
+        oss << "ytpl_" << std::hex << std::setw(12) << std::setfill('0') << (rand_bits & 0xFFFFFFFFFFFFULL)
+            << "_" << std::dec << seq_counter.fetch_add(1, std::memory_order_relaxed);
+        return oss.str();
+    };
+
+    for (size_t i = 0; i < req.items.size(); ++i) {
+        const auto& item = req.items[i];
+        if (!item.is_playable || item.video_id.empty()) {
+            res.skipped_unplayable++;
+            continue;
+        }
+        if (queued_vids.count(item.video_id) > 0) {
+            res.skipped_duplicates++;
+            continue;
+        }
+
+        std::string safe_title = DownloadSession::sanitize_filename(item.title);
+        if (safe_title.empty() || safe_title == "download.bin") {
+            safe_title = item.video_id;
+        }
+        // Trim excessively long video titles cleanly before extension/index
+        if (safe_title.size() > 140) {
+            safe_title.resize(140);
+            while (!safe_title.empty() && (safe_title.back() == ' ' || safe_title.back() == '.')) {
+                safe_title.pop_back();
+            }
+        }
+
+        std::string base_stem = safe_title;
+        if (req.prefix_index) {
+            int pos = item.index > 0 ? item.index : static_cast<int>(i + 1);
+            std::ostringstream prefix;
+            prefix << std::setw(pad_width) << std::setfill('0') << pos << " - ";
+            base_stem = prefix.str() + safe_title;
+        }
+
+        std::string candidate_name = base_stem + ext;
+        int suffix = 2;
+        while (reserved_names_lower.count(sys::ascii_tolower(candidate_name)) > 0) {
+            candidate_name = base_stem + " (" + std::to_string(suffix++) + ")" + ext;
+        }
+        reserved_names_lower.insert(sys::ascii_tolower(candidate_name));
+        queued_vids.insert(item.video_id);
+
+        std::string sess_id = make_unique_id();
+        std::string watch_url = "https://www.youtube.com/watch?v=" + item.video_id;
+        std::string dest_file = sys::path_to_utf8(target_p / sys::path_from_utf8(candidate_name));
+
+        auto session = std::make_shared<DownloadSession>(sess_id, watch_url, dest_file);
+        session->set_category(category);
+        session->set_custom_filename(candidate_name);
+        session->set_youtube_lazy_source(item.video_id, preset_str);
+        session->set_header("Referer", "https://www.youtube.com/");
+        session->set_max_connections(conns);
+
+        main_q.add_session(session, false, false); // persist=false for single-flush O(N) performance
+        res.queued_count++;
+        res.session_ids.push_back(std::move(sess_id));
+    }
+
+    if (res.queued_count > 0) {
+        save_to_file();
+        if (!req.add_only) {
+            main_q.start_queue();
+        }
+    }
+
+    return res;
 }
 
 } // namespace opendm

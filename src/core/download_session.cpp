@@ -4,6 +4,7 @@
 #include "media_muxer.hpp"
 #include "post_download.hpp"
 #include "win32_unicode.hpp"
+#include "youtube_engine.hpp"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -12,6 +13,7 @@
 #endif
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +27,22 @@ namespace fs = std::filesystem;
 namespace opendm {
 
 namespace {
+
+bool is_yt_url_expired_or_missing(const std::string& target_url, int64_t margin_seconds = 120) {
+    if (target_url.empty()) return true;
+    static const std::regex exp_rx(R"((?:[?&])expire=(\d+))");
+    std::smatch m;
+    if (std::regex_search(target_url, m, exp_rx) && m.size() > 1) {
+        try {
+            int64_t exp_ts = std::stoll(m[1].str());
+            int64_t now_ts = static_cast<int64_t>(std::time(nullptr));
+            return (now_ts + margin_seconds) >= exp_ts;
+        } catch (...) {
+            return true;
+        }
+    }
+    return false;
+}
 
 struct AttemptHeaderState {
     long last_status{0};
@@ -462,6 +480,32 @@ void DownloadSession::set_custom_filename(const std::string& fname) {
     destination_path_ = parent.empty() ? filename_ : sys::path_to_utf8(parent / sys::path_from_utf8(filename_));
 }
 
+void DownloadSession::set_youtube_lazy_source(const std::string& video_id, const std::string& quality_preset) {
+    std::lock_guard<std::mutex> lock(meta_mutex_);
+    yt_video_id_ = video_id;
+    yt_quality_preset_ = quality_preset;
+}
+
+std::string DownloadSession::get_youtube_video_id() const {
+    std::lock_guard<std::mutex> lock(meta_mutex_);
+    return yt_video_id_;
+}
+
+std::string DownloadSession::get_youtube_quality_preset() const {
+    std::lock_guard<std::mutex> lock(meta_mutex_);
+    return yt_quality_preset_;
+}
+
+bool DownloadSession::has_youtube_lazy_source() const {
+    std::lock_guard<std::mutex> lock(meta_mutex_);
+    return !yt_video_id_.empty();
+}
+
+std::string DownloadSession::get_active_transfer_url() const {
+    std::lock_guard<std::mutex> lock(meta_mutex_);
+    return !effective_url_.empty() ? effective_url_ : url_;
+}
+
 void DownloadSession::reset_interrupted_assembling() {
     SessionStatus st = status_.load();
     if (st == SessionStatus::ASSEMBLING || st == SessionStatus::DOWNLOADING || st == SessionStatus::PROBING) {
@@ -665,6 +709,7 @@ std::string DownloadSession::extract_filename_from_url(const std::string& url) {
 
 void DownloadSession::stop_and_join_locked() {
     stop_requested_ = true;
+    yt_cancel_requested_ = true;
     pause_requested_ = false;
 
     const auto self_id = std::this_thread::get_id();
@@ -714,6 +759,8 @@ bool DownloadSession::start() {
 
     stop_requested_ = false;
     pause_requested_ = false;
+    yt_cancel_requested_ = false;
+    last_worker_http_code_ = 0;
     status_ = SessionStatus::PROBING;
 
     coordinator_thread_ = std::thread(&DownloadSession::run_session, this);
@@ -723,6 +770,7 @@ bool DownloadSession::start() {
 void DownloadSession::pause() {
     // Always signal pause immediately even if a start/teardown holds lifecycle_mutex_
     pause_requested_.store(true, std::memory_order_relaxed);
+    yt_cancel_requested_.store(true, std::memory_order_relaxed);
 
     std::unique_lock<std::mutex> lock(lifecycle_mutex_, std::try_to_lock);
     if (!lock.owns_lock()) {
@@ -755,10 +803,12 @@ void DownloadSession::request_stop(bool permanent) {
         disposed_ = true;
     }
     stop_requested_ = true;
+    yt_cancel_requested_ = true;
     pause_requested_ = false;
 }
 
 void DownloadSession::cancel() {
+    yt_cancel_requested_.store(true, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(lifecycle_mutex_);
     stop_and_join_locked();
 
@@ -772,12 +822,35 @@ void DownloadSession::cancel() {
 bool DownloadSession::redownload() {
     cancel();
     chunk_manager_.reset();
+    if (has_youtube_lazy_source()) {
+        std::string dest_copy;
+        {
+            std::lock_guard<std::mutex> lock(meta_mutex_);
+            dest_copy = destination_path_;
+            effective_url_.clear();
+            audio_stream_url_.clear();
+            etag_.clear();
+            last_modified_.clear();
+            yt_video_itag_ = 0;
+            yt_audio_itag_ = 0;
+            yt_audio_expected_size_ = 0;
+        }
+        audio_download_complete_ = false;
+        total_size_ = -1;
+        supports_ranges_ = false;
+        std::error_code ec;
+        if (!dest_copy.empty()) {
+            fs::remove(sys::path_from_utf8(dest_copy + ".video.tmp"), ec);
+            fs::remove(sys::path_from_utf8(dest_copy + ".audio.tmp"), ec);
+            fs::remove(sys::path_from_utf8(dest_copy + ".audio.tmp.done"), ec);
+        }
+    }
     return start();
 }
 
 bool DownloadSession::is_googlevideo_url(const std::string& target_url) {
-    return (target_url.find("googlevideo.com") != std::string::npos ||
-            target_url.find("videoplayback") != std::string::npos);
+    return (target_url.find("googlevideo.com/") != std::string::npos ||
+            target_url.find("/videoplayback") != std::string::npos);
 }
 
 std::string DownloadSession::resolve_user_agent_for_url(const std::string& target_url) const {
@@ -818,11 +891,13 @@ std::string DownloadSession::resolve_user_agent_for_url(const std::string& targe
     return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 }
 
-bool DownloadSession::probe_resource(bool* out_identity_changed) {
+bool DownloadSession::probe_resource(bool* out_identity_changed, long* out_http_code) {
     if (out_identity_changed) *out_identity_changed = false;
+    if (out_http_code) *out_http_code = 0;
 
-    if (is_googlevideo_url(url_) &&
-        (url_.find("sabr=1") != std::string::npos || url_.find("sabr=2") != std::string::npos)) {
+    std::string active_url = get_active_transfer_url();
+    if (is_googlevideo_url(active_url) &&
+        (active_url.find("sabr=1") != std::string::npos || active_url.find("sabr=2") != std::string::npos)) {
         std::lock_guard<std::mutex> lock(meta_mutex_);
         last_error_ = "YouTube SABR stream URL rejected. Please reload video page to capture direct stream.";
         return false;
@@ -833,12 +908,14 @@ bool DownloadSession::probe_resource(bool* out_identity_changed) {
     std::string prev_lm;
     std::map<std::string, std::string> headers_copy;
     std::string userpwd_copy;
+    bool lazy_yt = false;
     {
         std::lock_guard<std::mutex> lock(meta_mutex_);
         prev_etag = etag_;
         prev_lm = last_modified_;
         headers_copy = custom_headers_;
         userpwd_copy = auth_userpwd_;
+        lazy_yt = !yt_video_id_.empty();
     }
 
     CURL* curl = curl_easy_init();
@@ -854,7 +931,7 @@ bool DownloadSession::probe_resource(bool* out_identity_changed) {
         curl_easy_setopt(curl, CURLOPT_SHARE, static_cast<CURLSH*>(curl_share_));
     }
     net::configure_curl_ssl(curl);
-    curl_easy_setopt(curl, CURLOPT_URL, url_.c_str());
+    curl_easy_setopt(curl, CURLOPT_URL, active_url.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(curl, CURLOPT_NOBODY, 0L);
@@ -874,7 +951,7 @@ bool DownloadSession::probe_resource(bool* out_identity_changed) {
     curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
     curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
 
-    std::string ua = resolve_user_agent_for_url(url_);
+    std::string ua = resolve_user_agent_for_url(active_url);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, ua.c_str());
 
     if (!userpwd_copy.empty()) {
@@ -882,11 +959,11 @@ bool DownloadSession::probe_resource(bool* out_identity_changed) {
         curl_easy_setopt(curl, CURLOPT_USERPWD, userpwd_copy.c_str());
     }
 
-    bool is_mobile_yt = (url_.find("c=ANDROID_VR") != std::string::npos ||
-                         url_.find("c=VISIONOS") != std::string::npos ||
-                         url_.find("c=ANDROID_TESTSUITE") != std::string::npos ||
-                         url_.find("c=IOS") != std::string::npos ||
-                         url_.find("c=ANDROID") != std::string::npos);
+    bool is_mobile_yt = (active_url.find("c=ANDROID_VR") != std::string::npos ||
+                         active_url.find("c=VISIONOS") != std::string::npos ||
+                         active_url.find("c=ANDROID_TESTSUITE") != std::string::npos ||
+                         active_url.find("c=IOS") != std::string::npos ||
+                         active_url.find("c=ANDROID") != std::string::npos);
 
     struct curl_slist* header_list = nullptr;
     for (const auto& [k, v] : headers_copy) {
@@ -903,6 +980,7 @@ bool DownloadSession::probe_resource(bool* out_identity_changed) {
     CURLcode res = curl_easy_perform(curl);
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+    if (out_http_code) *out_http_code = http_code;
 
     char* eff_url = nullptr;
     std::string final_eff_url;
@@ -1008,9 +1086,9 @@ bool DownloadSession::probe_resource(bool* out_identity_changed) {
     bool id_changed = false;
     if (prev_total > 0 && new_total > 0 && prev_total != new_total) {
         id_changed = true;
-    } else if (!prev_etag.empty() && !new_etag.empty() && prev_etag != new_etag) {
+    } else if (!lazy_yt && !prev_etag.empty() && !new_etag.empty() && prev_etag != new_etag) {
         id_changed = true;
-    } else if (prev_etag.empty() && new_etag.empty() && !prev_lm.empty() && !new_lm.empty() && prev_lm != new_lm) {
+    } else if (!lazy_yt && prev_etag.empty() && new_etag.empty() && !prev_lm.empty() && !new_lm.empty() && prev_lm != new_lm) {
         id_changed = true;
     }
     if (out_identity_changed) {
@@ -1047,7 +1125,7 @@ bool DownloadSession::probe_resource(bool* out_identity_changed) {
         if (remaining_download < 0) remaining_download = new_total;
 
         // Same-volume assembly for multi-chunk downloads requires space for remaining downloads + final file copy
-        size_t planned_conns = supports_ranges_ ? std::min<size_t>(max_connections_.load(), is_googlevideo_url(url_) ? 6 : 32) : 1;
+        size_t planned_conns = supports_ranges_ ? std::min<size_t>(max_connections_.load(), is_googlevideo_url(active_url) ? 6 : 32) : 1;
         uint64_t dest_required = static_cast<uint64_t>(remaining_download);
         if (planned_conns > 1 && !id_changed) {
             // Only add final copy headroom if not single chunk
@@ -1071,168 +1149,370 @@ bool DownloadSession::probe_resource(bool* out_identity_changed) {
     return true;
 }
 
-void DownloadSession::run_session() {
-    std::string vid_tmp_check;
-    std::string aud_tmp_check;
-    std::string aud_url_check;
+bool DownloadSession::resolve_youtube_lazy_streams(bool force_refresh, std::string* out_err) {
+    std::string vid;
+    std::string preset_str;
+    std::string cur_eff;
+    std::string cur_aud;
+    std::string cur_fn;
+    std::string cur_dest;
+    int prev_v_itag = 0;
+    int prev_a_itag = 0;
     {
         std::lock_guard<std::mutex> lock(meta_mutex_);
-        vid_tmp_check = destination_path_ + ".video.tmp";
-        aud_tmp_check = destination_path_ + ".audio.tmp";
-        aud_url_check = audio_stream_url_;
+        vid = yt_video_id_;
+        preset_str = yt_quality_preset_;
+        cur_eff = effective_url_;
+        cur_aud = audio_stream_url_;
+        cur_fn = filename_;
+        cur_dest = destination_path_;
+        prev_v_itag = yt_video_itag_;
+        prev_a_itag = yt_audio_itag_;
+    }
+    if (vid.empty()) {
+        return true;
     }
 
-    // If a previous run downloaded video+audio and failed only during muxing, skip network probe/download and retry mux directly
-    {
+    const bool need_video = force_refresh || cur_eff.empty() || !is_googlevideo_url(cur_eff) ||
+                            is_yt_url_expired_or_missing(cur_eff);
+    const bool need_audio = !cur_aud.empty() && is_yt_url_expired_or_missing(cur_aud);
+    if (!need_video && !need_audio) {
+        return true;
+    }
+
+    YouTubeVideoInfo info;
+    std::string err;
+    const std::string watch_url = "https://www.youtube.com/watch?v=" + vid;
+    if (!YouTubeEngine::extract_video_info(watch_url, info, &err, &yt_cancel_requested_) ||
+        !info.has_playable_formats()) {
+        if (out_err) *out_err = err.empty() ? "No playable YouTube streams found." : err;
+        return false;
+    }
+
+    const YouTubeQualityPreset preset = quality_preset_from_string(preset_str);
+    const bool ffmpeg_ok = !MediaMuxer::find_ffmpeg().empty();
+    YouTubeFormat vid_fmt;
+    YouTubeFormat aud_fmt;
+    bool is_muxed = false;
+    if (!YouTubeEngine::select_format_for_preset(info, preset, ffmpeg_ok, vid_fmt, aud_fmt, is_muxed)) {
+        if (out_err) *out_err = "Could not match requested YouTube quality preset.";
+        return false;
+    }
+
+    std::string new_video_url;
+    std::string new_audio_url;
+    int new_v_itag = 0;
+    int new_a_itag = 0;
+    int64_t new_a_size = 0;
+    std::string desired_ext = ".mp4";
+
+    if (vid_fmt.url.empty() && !aud_fmt.url.empty()) {
+        // Audio-only preset: download audio directly into target file
+        new_video_url = aud_fmt.url;
+        new_v_itag = aud_fmt.itag;
+        desired_ext = (aud_fmt.container == "WEBM") ? ".webm" : ".m4a";
+    } else if (is_muxed) {
+        new_video_url = vid_fmt.url;
+        new_audio_url = aud_fmt.url;
+        new_v_itag = vid_fmt.itag;
+        new_a_itag = aud_fmt.itag;
+        new_a_size = static_cast<int64_t>(aud_fmt.content_length);
+        desired_ext = (vid_fmt.container == "WEBM" || aud_fmt.container == "WEBM") ? ".mkv" : ".mp4";
+    } else {
+        new_video_url = vid_fmt.url;
+        new_v_itag = vid_fmt.itag;
+        desired_ext = (vid_fmt.container == "WEBM") ? ".webm" : ".mp4";
+    }
+
+    if (new_video_url.empty()) {
+        if (out_err) *out_err = "Resolved YouTube stream URL was empty.";
+        return false;
+    }
+
+    const bool track_changed =
+        (prev_v_itag != 0 && prev_v_itag != new_v_itag) ||
+        (prev_a_itag != 0 && prev_a_itag != new_a_itag);
+    if (track_changed && !cur_dest.empty()) {
         std::error_code ec;
-        if (!aud_url_check.empty() &&
-            chunk_manager_.all_chunks_completed() &&
-            fs::exists(sys::path_from_utf8(vid_tmp_check), ec) &&
-            fs::exists(sys::path_from_utf8(aud_tmp_check), ec)) {
-            audio_download_complete_.store(true);
-            assemble_file();
-            return;
-        }
-    }
-
-    bool identity_changed = false;
-    if (!probe_resource(&identity_changed)) {
-        if (stop_requested_ || pause_requested_) {
-            return;
-        }
-        status_ = SessionStatus::ERROR;
-        update_speed_and_eta();
-        notify_dirty();
-        return;
-    }
-
-    if (stop_requested_ || pause_requested_) {
-        return;
-    }
-
-    if (identity_changed && !chunk_manager_.get_chunks_snapshot().empty()) {
+        fs::remove(sys::path_from_utf8(cur_dest + ".video.tmp"), ec);
+        fs::remove(sys::path_from_utf8(cur_dest + ".audio.tmp"), ec);
+        fs::remove(sys::path_from_utf8(cur_dest + ".audio.tmp.done"), ec);
+        audio_download_complete_ = false;
         chunk_manager_.reset();
     }
 
-    size_t max_conns = max_connections_.load(std::memory_order_relaxed);
-    size_t effective_max_conns = is_googlevideo_url(url_)
-        ? std::min<size_t>(max_conns, 6)
-        : std::min<size_t>(max_conns, 32);
-
-    auto existing_chunks = chunk_manager_.get_chunks_snapshot();
-    if (!supports_ranges_) {
-        chunk_manager_.init_stream_chunk(temp_dir_, id_);
-    } else if (existing_chunks.empty()) {
-        if (total_size_ > 0) {
-            if (!chunk_manager_.init_first_chunk(total_size_, temp_dir_, id_)) {
-                std::lock_guard<std::mutex> lock(meta_mutex_);
-                last_error_ = "Failed to create temporary chunk directory.";
-                status_ = SessionStatus::ERROR;
-                update_speed_and_eta();
-                return;
-            }
-            size_t current_chunks = 1;
-            while (current_chunks < effective_max_conns &&
-                   chunk_manager_.need_new_connection(current_chunks, effective_max_conns)) {
-                int target_chunk = chunk_manager_.find_max_free_chunk();
-                if (target_chunk == -1) break;
-                int new_id = chunk_manager_.split_chunk(target_chunk, temp_dir_, id_);
-                if (new_id == -1) break;
-                current_chunks++;
-            }
-        } else {
-            chunk_manager_.init_stream_chunk(temp_dir_, id_);
-        }
-    } else {
-        // Reconcile on-disk .partN sizes BEFORE any splits can run
-        chunk_manager_.reconcile_disk_sizes();
-    }
-
-    if (chunk_manager_.all_chunks_completed()) {
-        assemble_file();
-        return;
-    }
-
-    status_ = SessionStatus::DOWNLOADING;
-    update_speed_and_eta();
-    notify_dirty();
-
-    // Launch up to effective_max_conns workers; any excess resumed chunks stay PENDING for work-stealing
-    existing_chunks = chunk_manager_.get_chunks_snapshot();
-    {
-        std::lock_guard<std::mutex> slock(split_mutex_);
-        std::lock_guard<std::mutex> lock(workers_mutex_);
-        worker_threads_.clear();
-        active_workers_count_.store(0, std::memory_order_relaxed);
-        size_t spawned = 0;
-        for (const auto& c : existing_chunks) {
-            if (c.status != ChunkStatus::COMPLETED) {
-                if (spawned >= effective_max_conns) {
-                    chunk_manager_.set_chunk_status(c.id, ChunkStatus::PENDING);
-                    continue;
-                }
-                chunk_manager_.set_chunk_status(c.id, ChunkStatus::DOWNLOADING);
-                active_workers_count_.fetch_add(1, std::memory_order_relaxed);
-                worker_threads_.emplace_back(&DownloadSession::download_chunk_worker, this, c.id);
-                spawned++;
-            }
-        }
-    }
-
-    std::string audio_url;
-    std::string audio_tmp_path;
     {
         std::lock_guard<std::mutex> lock(meta_mutex_);
-        audio_url = audio_stream_url_;
-        if (!audio_url.empty()) {
-            audio_tmp_path = destination_path_ + ".audio.tmp";
+        effective_url_ = new_video_url;
+        audio_stream_url_ = new_audio_url;
+        yt_video_itag_ = new_v_itag;
+        yt_audio_itag_ = new_a_itag;
+        yt_audio_expected_size_ = new_a_size;
+        custom_filename_set_ = true;
+        custom_headers_["Referer"] = "https://www.youtube.com/";
+        custom_headers_.erase("User-Agent"); // Derive per-stream client UA dynamically via resolve_user_agent_for_url()
+
+        fs::path dp = sys::path_from_utf8(destination_path_);
+        std::string cur_ext = sys::ascii_tolower(sys::path_to_utf8(dp.extension()));
+        if ((cur_ext == ".mp4" || cur_ext == ".m4a" || cur_ext == ".mkv" || cur_ext == ".webm" || cur_ext == ".bin") &&
+            cur_ext != desired_ext) {
+            std::error_code ec;
+            fs::path parent = dp.parent_path();
+            std::string stem = sys::path_to_utf8(dp.stem());
+            fs::path cand = parent.empty() ? fs::path(stem + desired_ext) : (parent / sys::path_from_utf8(stem + desired_ext));
+            int suffix = 2;
+            while (fs::exists(cand, ec) && sys::path_to_utf8(cand) != destination_path_) {
+                cand = parent.empty()
+                    ? fs::path(stem + " (" + std::to_string(suffix++) + ")" + desired_ext)
+                    : (parent / sys::path_from_utf8(stem + " (" + std::to_string(suffix++) + ")" + desired_ext));
+            }
+            destination_path_ = sys::path_to_utf8(cand);
+            filename_ = sys::path_to_utf8(cand.filename());
+            category_ = (desired_ext == ".m4a") ? "Music" : "Video";
         }
     }
 
-    audio_download_complete_.store(false);
-    std::thread audio_thread;
-    if (!audio_url.empty() &&
-        (!is_googlevideo_url(audio_url) || (audio_url.find("sabr=1") == std::string::npos && audio_url.find("sabr=2") == std::string::npos))) {
-        audio_thread = std::thread([this, audio_url, audio_tmp_path]() {
-            if (download_audio_stream_to_file(audio_url, audio_tmp_path)) {
-                audio_download_complete_.store(true);
+    notify_dirty();
+    return true;
+}
+
+void DownloadSession::run_session() {
+    const int max_jit_attempts = has_youtube_lazy_source() ? 3 : 1;
+
+    for (int jit_attempt = 0; jit_attempt < max_jit_attempts; ++jit_attempt) {
+        if (has_youtube_lazy_source()) {
+            std::string jit_err;
+            if (!resolve_youtube_lazy_streams(jit_attempt > 0, &jit_err)) {
+                if (stop_requested_ || pause_requested_) {
+                    if (pause_requested_) {
+                        status_ = SessionStatus::PAUSED;
+                        current_speed_ = 0;
+                        eta_seconds_ = 0;
+                        update_speed_and_eta();
+                        notify_dirty();
+                    }
+                    return;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(meta_mutex_);
+                    last_error_ = jit_err.empty() ? "YouTube stream extraction failed." : jit_err;
+                }
+                status_ = SessionStatus::ERROR;
+                update_speed_and_eta();
+                notify_dirty();
+                return;
             }
-        });
-    }
+        }
 
-    dynamic_split_loop();
+        if (stop_requested_ || pause_requested_) {
+            if (pause_requested_) {
+                status_ = SessionStatus::PAUSED;
+                current_speed_ = 0;
+                eta_seconds_ = 0;
+                update_speed_and_eta();
+                notify_dirty();
+            }
+            return;
+        }
 
-    {
-        std::vector<std::thread> workers;
+        std::string vid_tmp_check;
+        std::string aud_tmp_check;
+        std::string aud_done_check;
+        std::string aud_url_check;
         {
-            std::lock_guard<std::mutex> lock(workers_mutex_);
-            workers.swap(worker_threads_);
+            std::lock_guard<std::mutex> lock(meta_mutex_);
+            vid_tmp_check = destination_path_ + ".video.tmp";
+            aud_tmp_check = destination_path_ + ".audio.tmp";
+            aud_done_check = destination_path_ + ".audio.tmp.done";
+            aud_url_check = audio_stream_url_;
         }
-        for (auto& t : workers) {
-            if (t.joinable()) {
-                t.join();
+
+        // If a previous run downloaded video+audio cleanly and failed only during muxing, retry mux directly
+        {
+            std::error_code ec;
+            if (!aud_url_check.empty() &&
+                chunk_manager_.all_chunks_completed() &&
+                fs::exists(sys::path_from_utf8(vid_tmp_check), ec) &&
+                fs::exists(sys::path_from_utf8(aud_tmp_check), ec) &&
+                fs::exists(sys::path_from_utf8(aud_done_check), ec)) {
+                audio_download_complete_.store(true);
+                assemble_file();
+                return;
             }
         }
-    }
 
-    if (audio_thread.joinable()) {
-        audio_thread.join();
-    }
-
-    if (stop_requested_ || pause_requested_) {
-        if (pause_requested_) {
-            status_ = SessionStatus::PAUSED;
-            current_speed_ = 0;
-            eta_seconds_ = 0;
+        bool identity_changed = false;
+        long probe_http_code = 0;
+        if (!probe_resource(&identity_changed, &probe_http_code)) {
+            if (stop_requested_ || pause_requested_) {
+                return;
+            }
+            if (has_youtube_lazy_source() &&
+                (probe_http_code == 403 || probe_http_code == 410) &&
+                jit_attempt + 1 < max_jit_attempts) {
+                continue;
+            }
+            status_ = SessionStatus::ERROR;
             update_speed_and_eta();
             notify_dirty();
+            return;
         }
-        return;
-    }
 
-    if (chunk_manager_.all_chunks_completed()) {
-        assemble_file();
-    } else {
+        if (stop_requested_ || pause_requested_) {
+            return;
+        }
+
+        if (identity_changed && !chunk_manager_.get_chunks_snapshot().empty()) {
+            chunk_manager_.reset();
+            std::string dest_copy;
+            {
+                std::lock_guard<std::mutex> lock(meta_mutex_);
+                dest_copy = destination_path_;
+            }
+            std::error_code ec;
+            if (!dest_copy.empty()) {
+                fs::remove(sys::path_from_utf8(dest_copy + ".video.tmp"), ec);
+                fs::remove(sys::path_from_utf8(dest_copy + ".audio.tmp"), ec);
+                fs::remove(sys::path_from_utf8(dest_copy + ".audio.tmp.done"), ec);
+            }
+            audio_download_complete_ = false;
+        }
+
+        const std::string active_url = get_active_transfer_url();
+        size_t max_conns = max_connections_.load(std::memory_order_relaxed);
+        size_t effective_max_conns = is_googlevideo_url(active_url)
+            ? std::min<size_t>(max_conns, 6)
+            : std::min<size_t>(max_conns, 32);
+
+        auto existing_chunks = chunk_manager_.get_chunks_snapshot();
+        if (!supports_ranges_) {
+            chunk_manager_.init_stream_chunk(temp_dir_, id_);
+        } else if (existing_chunks.empty()) {
+            if (total_size_ > 0) {
+                if (!chunk_manager_.init_first_chunk(total_size_, temp_dir_, id_)) {
+                    std::lock_guard<std::mutex> lock(meta_mutex_);
+                    last_error_ = "Failed to create temporary chunk directory.";
+                    status_ = SessionStatus::ERROR;
+                    update_speed_and_eta();
+                    return;
+                }
+                size_t current_chunks = 1;
+                while (current_chunks < effective_max_conns &&
+                       chunk_manager_.need_new_connection(current_chunks, effective_max_conns)) {
+                    int target_chunk = chunk_manager_.find_max_free_chunk();
+                    if (target_chunk == -1) break;
+                    int new_id = chunk_manager_.split_chunk(target_chunk, temp_dir_, id_);
+                    if (new_id == -1) break;
+                    current_chunks++;
+                }
+            } else {
+                chunk_manager_.init_stream_chunk(temp_dir_, id_);
+            }
+        } else {
+            // Reconcile on-disk .partN sizes BEFORE any splits can run
+            chunk_manager_.reconcile_disk_sizes();
+        }
+
+        if (chunk_manager_.all_chunks_completed()) {
+            assemble_file();
+            return;
+        }
+
+        last_worker_http_code_.store(0);
+        status_ = SessionStatus::DOWNLOADING;
+        update_speed_and_eta();
+        notify_dirty();
+
+        // Launch up to effective_max_conns workers; any excess resumed chunks stay PENDING for work-stealing
+        existing_chunks = chunk_manager_.get_chunks_snapshot();
+        {
+            std::lock_guard<std::mutex> slock(split_mutex_);
+            std::lock_guard<std::mutex> lock(workers_mutex_);
+            worker_threads_.clear();
+            active_workers_count_.store(0, std::memory_order_relaxed);
+            size_t spawned = 0;
+            for (const auto& c : existing_chunks) {
+                if (c.status != ChunkStatus::COMPLETED) {
+                    if (spawned >= effective_max_conns) {
+                        chunk_manager_.set_chunk_status(c.id, ChunkStatus::PENDING);
+                        continue;
+                    }
+                    chunk_manager_.set_chunk_status(c.id, ChunkStatus::DOWNLOADING);
+                    active_workers_count_.fetch_add(1, std::memory_order_relaxed);
+                    worker_threads_.emplace_back(&DownloadSession::download_chunk_worker, this, c.id);
+                    spawned++;
+                }
+            }
+        }
+
+        std::string audio_url;
+        std::string audio_tmp_path;
+        {
+            std::lock_guard<std::mutex> lock(meta_mutex_);
+            audio_url = audio_stream_url_;
+            if (!audio_url.empty()) {
+                audio_tmp_path = destination_path_ + ".audio.tmp";
+            }
+        }
+
+        audio_download_complete_.store(false);
+        std::atomic<long> audio_http_code{0};
+        std::thread audio_thread;
+        if (!audio_url.empty() &&
+            (!is_googlevideo_url(audio_url) || (audio_url.find("sabr=1") == std::string::npos && audio_url.find("sabr=2") == std::string::npos))) {
+            audio_thread = std::thread([this, audio_url, audio_tmp_path, &audio_http_code]() {
+                if (download_audio_stream_to_file(audio_url, audio_tmp_path)) {
+                    std::ofstream done_marker(sys::path_from_utf8(audio_tmp_path + ".done"), std::ios::binary | std::ios::trunc);
+                    audio_download_complete_.store(true);
+                } else if (!stop_requested_ && !pause_requested_) {
+                    // Propagate audio failure if needed
+                    audio_http_code.store(last_worker_http_code_.load());
+                }
+            });
+        }
+
+        dynamic_split_loop();
+
+        {
+            std::vector<std::thread> workers;
+            {
+                std::lock_guard<std::mutex> lock(workers_mutex_);
+                workers.swap(worker_threads_);
+            }
+            for (auto& t : workers) {
+                if (t.joinable()) {
+                    t.join();
+                }
+            }
+        }
+
+        if (audio_thread.joinable()) {
+            audio_thread.join();
+        }
+
+        if (stop_requested_ || pause_requested_) {
+            if (pause_requested_) {
+                status_ = SessionStatus::PAUSED;
+                current_speed_ = 0;
+                eta_seconds_ = 0;
+                update_speed_and_eta();
+                notify_dirty();
+            }
+            return;
+        }
+
+        if (chunk_manager_.all_chunks_completed()) {
+            assemble_file();
+            return;
+        }
+
+        const long w_code = last_worker_http_code_.load();
+        if (has_youtube_lazy_source() &&
+            (w_code == 403 || w_code == 410) &&
+            jit_attempt + 1 < max_jit_attempts) {
+            continue; // Mid-transfer CDN expiry -> re-extract fresh URLs and resume existing chunks
+        }
+
         {
             std::lock_guard<std::mutex> lock(meta_mutex_);
             if (last_error_.empty()) {
@@ -1242,6 +1522,7 @@ void DownloadSession::run_session() {
         status_ = SessionStatus::ERROR;
         update_speed_and_eta();
         notify_dirty();
+        return;
     }
 }
 
@@ -1266,21 +1547,23 @@ void DownloadSession::download_chunk_worker(int initial_chunk_id) {
     std::string if_range_val;
     std::map<std::string, std::string> headers_copy;
     std::string userpwd_copy;
+    bool lazy_yt = false;
     {
         std::lock_guard<std::mutex> lock(meta_mutex_);
         target_url = !effective_url_.empty() ? effective_url_ : url_;
         headers_copy = custom_headers_;
         userpwd_copy = auth_userpwd_;
         if_range_val = !etag_.empty() ? etag_ : last_modified_;
+        lazy_yt = !yt_video_id_.empty();
     }
 
-    std::string ua = resolve_user_agent_for_url(url_);
-    bool is_yt = is_googlevideo_url(url_);
-    bool is_mobile_yt = (url_.find("c=ANDROID_VR") != std::string::npos ||
-                         url_.find("c=VISIONOS") != std::string::npos ||
-                         url_.find("c=ANDROID_TESTSUITE") != std::string::npos ||
-                         url_.find("c=IOS") != std::string::npos ||
-                         url_.find("c=ANDROID") != std::string::npos);
+    std::string ua = resolve_user_agent_for_url(target_url);
+    bool is_yt = is_googlevideo_url(target_url);
+    bool is_mobile_yt = (target_url.find("c=ANDROID_VR") != std::string::npos ||
+                         target_url.find("c=VISIONOS") != std::string::npos ||
+                         target_url.find("c=ANDROID_TESTSUITE") != std::string::npos ||
+                         target_url.find("c=IOS") != std::string::npos ||
+                         target_url.find("c=ANDROID") != std::string::npos);
 
     curl_easy_setopt(curl, CURLOPT_URL, target_url.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -1493,6 +1776,15 @@ void DownloadSession::download_chunk_worker(int initial_chunk_id) {
                 }
 
                 if (using_effective_url && (http_code == 400 || http_code == 403 || http_code == 404 || http_code == 410)) {
+                    if (lazy_yt && (http_code == 403 || http_code == 410)) {
+                        // Never fall back to watch HTML url_ on lazy YouTube sessions; abort worker for JIT refresh
+                        last_worker_http_code_.store(http_code);
+                        {
+                            std::lock_guard<std::mutex> lock(meta_mutex_);
+                            last_error_ = "HTTP error code: " + std::to_string(http_code);
+                        }
+                        break;
+                    }
                     using_effective_url = false;
                     {
                         std::lock_guard<std::mutex> lock(meta_mutex_);
@@ -1501,6 +1793,7 @@ void DownloadSession::download_chunk_worker(int initial_chunk_id) {
                     curl_easy_setopt(curl, CURLOPT_URL, url_.c_str());
                     if (retry_count > 1) retry_count = 1;
                 } else if (!using_effective_url && (http_code == 403 || http_code == 404 || http_code == 410) && retry_count >= 2) {
+                    last_worker_http_code_.store(http_code);
                     std::lock_guard<std::mutex> lock(meta_mutex_);
                     last_error_ = "HTTP error code: " + std::to_string(http_code);
                     break;
@@ -1606,7 +1899,7 @@ void DownloadSession::dynamic_split_loop() {
         if (supports_ranges_.load()) {
             std::lock_guard<std::mutex> slock(split_mutex_);
             size_t max_conns = max_connections_.load(std::memory_order_relaxed);
-            size_t effective_max_conns = is_googlevideo_url(url_)
+            size_t effective_max_conns = is_googlevideo_url(get_active_transfer_url())
                 ? std::min<size_t>(max_conns, 6)
                 : std::min<size_t>(max_conns, 32);
 
@@ -1744,6 +2037,9 @@ bool DownloadSession::download_audio_stream_to_file(const std::string& audio_url
                 retries++;
                 std::this_thread::sleep_for(std::chrono::milliseconds(300 * retries));
                 continue;
+            }
+            if (http_code == 403 || http_code == 410) {
+                last_worker_http_code_.store(http_code);
             }
             audio_dl_ok = false;
             break;
@@ -1934,6 +2230,7 @@ void DownloadSession::assemble_file() {
         if (mux_ok && out_sz >= static_cast<uint64_t>(v_sz * 0.90)) {
             fs::remove(video_tmp_p, ec);
             fs::remove(audio_tmp_p, ec);
+            fs::remove(sys::path_from_utf8(audio_tmp + ".done"), ec);
         } else {
             fs::remove(dest_p, ec);
             status_ = SessionStatus::ERROR;
@@ -2039,8 +2336,11 @@ DownloadProgress DownloadSession::get_progress() const {
 }
 
 std::string DownloadSession::serialize() const {
-    std::string dest, eff, fn, cat, lm, et, aud, ua;
+    std::string dest, eff, fn, cat, lm, et, aud, ua, yt_vid, yt_preset;
     bool custom_fn = false;
+    int v_itag = 0;
+    int a_itag = 0;
+    int64_t a_sz = 0;
     std::map<std::string, std::string> hdrs;
     {
         std::lock_guard<std::mutex> lock(meta_mutex_);
@@ -2051,6 +2351,11 @@ std::string DownloadSession::serialize() const {
         lm = last_modified_;
         et = etag_;
         aud = audio_stream_url_;
+        yt_vid = yt_video_id_;
+        yt_preset = yt_quality_preset_;
+        v_itag = yt_video_itag_;
+        a_itag = yt_audio_itag_;
+        a_sz = yt_audio_expected_size_;
         custom_fn = custom_filename_set_;
         hdrs = custom_headers_;
         auto ua_it = custom_headers_.find("User-Agent");
@@ -2086,6 +2391,13 @@ std::string DownloadSession::serialize() const {
         {"total_size", total_size_.load()},
         {"chunk_manager", std::move(cm_json)}
     };
+    if (!yt_vid.empty()) {
+        root["yt_video_id"] = yt_vid;
+        root["yt_quality_preset"] = yt_preset;
+        root["yt_video_itag"] = v_itag;
+        root["yt_audio_itag"] = a_itag;
+        root["yt_audio_expected_size"] = a_sz;
+    }
     return root.dump(2);
 }
 
@@ -2145,6 +2457,11 @@ std::shared_ptr<DownloadSession> DownloadSession::deserialize(const std::string&
         session->last_modified_ = j.value("last_modified", "");
         session->etag_ = j.value("etag", "");
         session->effective_url_ = j.value("effective_url", "");
+        session->yt_video_id_ = j.value("yt_video_id", "");
+        session->yt_quality_preset_ = j.value("yt_quality_preset", "");
+        session->yt_video_itag_ = j.value("yt_video_itag", 0);
+        session->yt_audio_itag_ = j.value("yt_audio_itag", 0);
+        session->yt_audio_expected_size_ = j.value("yt_audio_expected_size", int64_t{0});
     }
 
     session->total_size_ = j.value("total_size", int64_t{-1});

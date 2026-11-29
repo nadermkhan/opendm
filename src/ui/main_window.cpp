@@ -8,11 +8,13 @@
 #include "about_dialog.hpp"
 #include "options_dialog.hpp"
 #include "youtube_format_dialog.hpp"
+#include "youtube_playlist_dialog.hpp"
 #include "ui_assets.hpp"
 #include "../core/batch_importer.hpp"
 #include "../core/site_logon.hpp"
 #include "../core/youtube_engine.hpp"
 #include <gdk/gdkkeysyms.h>
+#include <future>
 #include <iomanip>
 #include <sstream>
 #include <filesystem>
@@ -171,6 +173,8 @@ void MainWindow::setup_ui() {
 
     g_signal_connect(window_, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         auto* self = static_cast<MainWindow*>(d);
+        if (self->alive_) self->alive_->store(false);
+        self->window_ = nullptr;
         if (self->refresh_timer_id_ > 0) {
             g_source_remove(self->refresh_timer_id_);
             self->refresh_timer_id_ = 0;
@@ -906,77 +910,406 @@ void MainWindow::on_speed_limiter_clicked() {
 void MainWindow::prompt_download(const DownloadPromptInfo& info) {
     struct PromptWindowData {
         MainWindow* main_win;
+        std::shared_ptr<std::atomic<bool>> alive;
         DownloadPromptInfo info;
     };
-    auto* pwd = new PromptWindowData{this, info};
+    auto* pwd = new PromptWindowData{this, alive_, info};
     g_idle_add(+[](gpointer user_data) -> gboolean {
-        auto* data = static_cast<PromptWindowData*>(user_data);
-        if (data->main_win && data->main_win->window_) {
-            GtkWindow* parent = GTK_WINDOW(data->main_win->window_);
-            gtk_window_present(parent);
-
-            // Check if URL is an explicit YouTube video watch page URL
-            std::string yt_url = data->info.url;
-            bool is_direct_stream = data->info.is_streaming_media ||
-                                    yt_url.find("googlevideo.com") != std::string::npos ||
-                                    yt_url.find("videoplayback") != std::string::npos;
-            if (!is_direct_stream && !YouTubeEngine::is_youtube_url(yt_url)) {
-                if (YouTubeEngine::is_youtube_url(data->info.referer)) {
-                    yt_url = data->info.referer;
-                }
+        std::unique_ptr<PromptWindowData> data(static_cast<PromptWindowData*>(user_data));
+        if (data->alive && data->alive->load() && data->main_win && data->main_win->window_) {
+            data->main_win->prompt_queue_.push_back(std::move(data->info));
+            if (!data->main_win->prompt_in_progress_) {
+                data->main_win->dispatch_next_prompt();
             }
+        }
+        return G_SOURCE_REMOVE;
+    }, pwd);
+}
 
-            if (!is_direct_stream && YouTubeEngine::is_youtube_url(yt_url)) {
-                // Show analyzing dialog with spinner while OpenDM engine resolves formats
-                GtkWidget* loading_dlg = gtk_window_new();
-                gtk_window_set_title(GTK_WINDOW(loading_dlg), "OpenDM - Analyzing Video");
-                gtk_window_set_modal(GTK_WINDOW(loading_dlg), TRUE);
-                gtk_window_set_transient_for(GTK_WINDOW(loading_dlg), parent);
-                gtk_window_set_default_size(GTK_WINDOW(loading_dlg), 380, 140);
-                gtk_window_set_resizable(GTK_WINDOW(loading_dlg), FALSE);
+void MainWindow::finish_prompt() {
+    prompt_in_progress_ = false;
+    dispatch_next_prompt();
+}
 
-                GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-                gtk_widget_set_margin_start(box, 20);
-                gtk_widget_set_margin_end(box, 20);
-                gtk_widget_set_margin_top(box, 20);
-                gtk_widget_set_margin_bottom(box, 20);
-                gtk_window_set_child(GTK_WINDOW(loading_dlg), box);
+void MainWindow::start_youtube_playlist_flow(const std::string& playlist_url, bool force_add_only) {
+    if (!window_) {
+        finish_prompt();
+        return;
+    }
+    GtkWindow* parent = GTK_WINDOW(window_);
 
-                GtkWidget* spinner = gtk_spinner_new();
-                gtk_spinner_start(GTK_SPINNER(spinner));
-                gtk_widget_set_size_request(spinner, 32, 32);
-                gtk_box_append(GTK_BOX(box), spinner);
+    GtkWidget* loading_dlg = gtk_window_new();
+    gtk_window_set_title(GTK_WINDOW(loading_dlg), "OpenDM - Analyzing YouTube Playlist");
+    gtk_window_set_modal(GTK_WINDOW(loading_dlg), TRUE);
+    gtk_window_set_transient_for(GTK_WINDOW(loading_dlg), parent);
+    gtk_window_set_default_size(GTK_WINDOW(loading_dlg), 380, 150);
+    gtk_window_set_resizable(GTK_WINDOW(loading_dlg), FALSE);
 
-                GtkWidget* lbl = gtk_label_new("Resolving YouTube video streams via OpenDM Engine...");
-                gtk_label_set_xalign(GTK_LABEL(lbl), 0.5f);
-                gtk_box_append(GTK_BOX(box), lbl);
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_start(box, 18);
+    gtk_widget_set_margin_end(box, 18);
+    gtk_widget_set_margin_top(box, 18);
+    gtk_widget_set_margin_bottom(box, 18);
+    gtk_window_set_child(GTK_WINDOW(loading_dlg), box);
 
-                gtk_window_present(GTK_WINDOW(loading_dlg));
+    GtkWidget* lbl = gtk_label_new("Fetching playlist items from YouTube...");
+    gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+    gtk_box_append(GTK_BOX(box), lbl);
 
-                struct WorkerData {
-                    MainWindow* main_win;
-                    GtkWidget* loading_dlg;
-                    DownloadPromptInfo original_info;
-                    std::string yt_url;
-                    YouTubeVideoInfo yt_info;
-                    std::string err;
-                    bool success{false};
-                };
+    GtkWidget* spinner = gtk_spinner_new();
+    gtk_spinner_start(GTK_SPINNER(spinner));
+    gtk_widget_set_size_request(spinner, 28, 28);
+    gtk_box_append(GTK_BOX(box), spinner);
 
-                auto* wd = new WorkerData{data->main_win, loading_dlg, data->info, yt_url, {}, "", false};
-                std::thread([wd]() {
-                    wd->success = YouTubeEngine::extract_video_info(wd->yt_url, wd->yt_info, &wd->err);
+    GtkWidget* btn_cancel = gtk_button_new_with_label("Cancel");
+    gtk_widget_set_halign(btn_cancel, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), btn_cancel);
 
+    auto cancel_flag = std::make_shared<std::atomic<bool>>(false);
+    auto modal_alive = std::make_shared<std::atomic<bool>>(true);
+
+    struct ModalCancelCtx {
+        std::shared_ptr<std::atomic<bool>> cancel_flag;
+        std::shared_ptr<std::atomic<bool>> modal_alive;
+        GtkWidget* dlg;
+    };
+    auto* mctx = new ModalCancelCtx{cancel_flag, modal_alive, loading_dlg};
+
+    g_signal_connect_swapped(btn_cancel, "clicked", G_CALLBACK(+[](ModalCancelCtx* c) {
+        c->cancel_flag->store(true);
+        if (c->modal_alive->exchange(false) && GTK_IS_WIDGET(c->dlg)) {
+            gtk_window_destroy(GTK_WINDOW(c->dlg));
+        }
+    }), mctx);
+    g_signal_connect_swapped(loading_dlg, "close-request", G_CALLBACK(+[](ModalCancelCtx* c) -> gboolean {
+        c->cancel_flag->store(true);
+        c->modal_alive->store(false);
+        return FALSE;
+    }), mctx);
+    g_signal_connect_swapped(loading_dlg, "destroy", G_CALLBACK(+[](ModalCancelCtx* c) {
+        c->modal_alive->store(false);
+        delete c;
+    }), mctx);
+
+    gtk_window_present(GTK_WINDOW(loading_dlg));
+
+    struct PlaylistFetchResult {
+        MainWindow* win;
+        std::shared_ptr<std::atomic<bool>> win_alive;
+        std::shared_ptr<std::atomic<bool>> modal_alive;
+        std::shared_ptr<std::atomic<bool>> cancel_flag;
+        GtkWidget* loading_dlg;
+        GtkWidget* lbl;
+        YouTubePlaylistInfo pl_info;
+        std::string err;
+        bool ok{false};
+        bool force_add_only{false};
+    };
+
+    auto win_alive = alive_;
+    QueueManager::instance().track_background_task(std::async(
+        std::launch::async,
+        [this, win_alive, modal_alive, cancel_flag, loading_dlg, lbl, playlist_url, force_add_only]() {
+            auto* res = new PlaylistFetchResult{
+                this, win_alive, modal_alive, cancel_flag, loading_dlg, lbl, {}, "", false, force_add_only};
+
+            res->ok = YouTubeEngine::extract_playlist_info(
+                playlist_url, res->pl_info, &res->err,
+                [win_alive, modal_alive, cancel_flag, lbl](int fetched, int total) -> bool {
+                    if (cancel_flag->load()) return false;
+                    struct ProgUpdate {
+                        std::shared_ptr<std::atomic<bool>> win_alive;
+                        std::shared_ptr<std::atomic<bool>> modal_alive;
+                        GtkWidget* lbl;
+                        int fetched;
+                        int total;
+                    };
+                    auto* pu = new ProgUpdate{win_alive, modal_alive, lbl, fetched, total};
                     g_idle_add(+[](gpointer p) -> gboolean {
-                        auto* d = static_cast<WorkerData*>(p);
+                        std::unique_ptr<ProgUpdate> u(static_cast<ProgUpdate*>(p));
+                        if (u->win_alive->load() && u->modal_alive->load() && GTK_IS_LABEL(u->lbl)) {
+                            std::string msg = "Fetching playlist items: " + std::to_string(u->fetched);
+                            if (u->total > 0) msg += " / " + std::to_string(u->total);
+                            msg += "...";
+                            gtk_label_set_text(GTK_LABEL(u->lbl), msg.c_str());
+                        }
+                        return G_SOURCE_REMOVE;
+                    }, pu);
+                    return !cancel_flag->load() && win_alive->load();
+                },
+                cancel_flag.get());
+
+            g_idle_add(+[](gpointer p) -> gboolean {
+                std::unique_ptr<PlaylistFetchResult> d(static_cast<PlaylistFetchResult*>(p));
+                if (!d->win_alive->load() || !d->win->window_) {
+                    return G_SOURCE_REMOVE;
+                }
+                if (d->modal_alive->exchange(false) && GTK_IS_WIDGET(d->loading_dlg)) {
+                    gtk_window_destroy(GTK_WINDOW(d->loading_dlg));
+                }
+                if (d->cancel_flag->load()) {
+                    d->win->finish_prompt();
+                    return G_SOURCE_REMOVE;
+                }
+                GtkWindow* parent_win = GTK_WINDOW(d->win->window_);
+                if (d->ok) {
+                    if (d->force_add_only) {
+                        PlaylistEnqueueRequest pl_req;
+                        pl_req.playlist_id = d->pl_info.playlist_id;
+                        pl_req.playlist_title = d->pl_info.title;
+                        pl_req.items = std::move(d->pl_info.items);
+                        pl_req.add_only = true;
+                        QueueManager::instance().enqueue_youtube_playlist(pl_req);
+                        d->win->refresh_downloads_list();
+                        d->win->finish_prompt();
+                        return G_SOURCE_REMOVE;
+                    }
+                    std::string pl_id = d->pl_info.playlist_id;
+                    std::string pl_title = d->pl_info.title;
+                    MainWindow* win = d->win;
+                    auto w_alive = d->win_alive;
+                    YouTubePlaylistDialog::show(parent_win, d->pl_info, [win, w_alive, pl_id, pl_title](const YouTubePlaylistResult& pl_res) {
+                        if (w_alive->load() && win->window_) {
+                            if (pl_res.accepted && !pl_res.selected_items.empty()) {
+                                PlaylistEnqueueRequest pl_req;
+                                pl_req.playlist_id = pl_id;
+                                pl_req.playlist_title = pl_title;
+                                pl_req.items = pl_res.selected_items;
+                                pl_req.quality = pl_res.quality;
+                                pl_req.base_dir = pl_res.destination_dir;
+                                pl_req.create_subfolder = pl_res.create_subfolder;
+                                pl_req.prefix_index = pl_res.prefix_index;
+                                pl_req.add_only = pl_res.add_only;
+                                QueueManager::instance().enqueue_youtube_playlist(pl_req);
+                                win->refresh_downloads_list();
+                            }
+                            win->finish_prompt();
+                        }
+                    });
+                } else {
+                    GtkWidget* alert = gtk_window_new();
+                    gtk_window_set_title(GTK_WINDOW(alert), "OpenDM - YouTube Playlist Error");
+                    gtk_window_set_modal(GTK_WINDOW(alert), TRUE);
+                    gtk_window_set_transient_for(GTK_WINDOW(alert), parent_win);
+                    gtk_window_set_default_size(GTK_WINDOW(alert), 420, 150);
+
+                    GtkWidget* abox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+                    gtk_widget_set_margin_start(abox, 16);
+                    gtk_widget_set_margin_end(abox, 16);
+                    gtk_widget_set_margin_top(abox, 16);
+                    gtk_widget_set_margin_bottom(abox, 16);
+                    gtk_window_set_child(GTK_WINDOW(alert), abox);
+
+                    std::string msg = d->err.empty() ? "Could not extract YouTube playlist." : d->err;
+                    GtkWidget* l = gtk_label_new(msg.c_str());
+                    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+                    gtk_box_append(GTK_BOX(abox), l);
+
+                    GtkWidget* ok_btn = gtk_button_new_with_label("OK");
+                    gtk_widget_set_halign(ok_btn, GTK_ALIGN_END);
+                    gtk_box_append(GTK_BOX(abox), ok_btn);
+                    struct AlertState { GtkWidget* alert; MainWindow* win; std::shared_ptr<std::atomic<bool>> alive; };
+                    auto* ast = new AlertState{alert, d->win, d->win_alive};
+                    g_signal_connect_swapped(ok_btn, "clicked", G_CALLBACK(+[](AlertState* s) {
+                        gtk_window_destroy(GTK_WINDOW(s->alert));
+                        if (s->alive->load()) s->win->finish_prompt();
+                        delete s;
+                    }), ast);
+                    gtk_window_present(GTK_WINDOW(alert));
+                }
+                return G_SOURCE_REMOVE;
+            }, res);
+        }));
+}
+
+void MainWindow::dispatch_next_prompt() {
+    if (prompt_in_progress_ || prompt_queue_.empty() || !window_) {
+        return;
+    }
+
+    prompt_in_progress_ = true;
+    DownloadPromptInfo info = std::move(prompt_queue_.front());
+    prompt_queue_.pop_front();
+
+    GtkWindow* parent = GTK_WINDOW(window_);
+    gtk_window_present(parent);
+
+    std::string yt_url = info.url;
+    bool is_direct_stream = info.is_streaming_media ||
+                            !info.audio_stream_url.empty() ||
+                            yt_url.find("googlevideo.com/") != std::string::npos ||
+                            yt_url.find("/videoplayback") != std::string::npos;
+
+    YouTubeUrlKind yt_kind = is_direct_stream
+        ? YouTubeUrlKind::NOT_YOUTUBE
+        : YouTubeEngine::classify_url(yt_url);
+
+    if (yt_kind == YouTubeUrlKind::NOT_YOUTUBE && !is_direct_stream && YouTubeEngine::is_youtube_url(info.referer)) {
+        yt_url = info.referer;
+        yt_kind = YouTubeEngine::classify_url(yt_url);
+    }
+
+    if (yt_kind == YouTubeUrlKind::UNSUPPORTED_MIX ||
+        yt_kind == YouTubeUrlKind::UNSUPPORTED_PRIVATE) {
+        GtkWidget* alert = gtk_window_new();
+        gtk_window_set_title(GTK_WINDOW(alert), "OpenDM - Unsupported YouTube Playlist");
+        gtk_window_set_modal(GTK_WINDOW(alert), TRUE);
+        gtk_window_set_transient_for(GTK_WINDOW(alert), parent);
+        gtk_window_set_default_size(GTK_WINDOW(alert), 420, 140);
+
+        GtkWidget* abox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+        gtk_widget_set_margin_start(abox, 16);
+        gtk_widget_set_margin_end(abox, 16);
+        gtk_widget_set_margin_top(abox, 16);
+        gtk_widget_set_margin_bottom(abox, 16);
+        gtk_window_set_child(GTK_WINDOW(alert), abox);
+
+        const char* msg = (yt_kind == YouTubeUrlKind::UNSUPPORTED_MIX)
+            ? "Dynamic YouTube Mix playlists (RD...) are infinite streams and cannot be downloaded as playlists."
+            : "Private account playlists (Watch Later / Liked Videos) require login and are not supported.";
+        GtkWidget* l = gtk_label_new(msg);
+        gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+        gtk_box_append(GTK_BOX(abox), l);
+
+        GtkWidget* ok_btn = gtk_button_new_with_label("OK");
+        gtk_widget_set_halign(ok_btn, GTK_ALIGN_END);
+        gtk_box_append(GTK_BOX(abox), ok_btn);
+        struct UnsupportedCtx { GtkWidget* alert; MainWindow* win; std::shared_ptr<std::atomic<bool>> alive; };
+        auto* uctx = new UnsupportedCtx{alert, this, alive_};
+        g_signal_connect_swapped(ok_btn, "clicked", G_CALLBACK(+[](UnsupportedCtx* c) {
+            gtk_window_destroy(GTK_WINDOW(c->alert));
+            if (c->alive->load()) c->win->finish_prompt();
+            delete c;
+        }), uctx);
+        gtk_window_present(GTK_WINDOW(alert));
+        return;
+    }
+
+    if (yt_kind == YouTubeUrlKind::PURE_PLAYLIST ||
+        (yt_kind == YouTubeUrlKind::VIDEO_IN_PLAYLIST && info.force_playlist)) {
+        std::string pl_url = (yt_kind == YouTubeUrlKind::VIDEO_IN_PLAYLIST)
+            ? ("https://www.youtube.com/playlist?list=" + YouTubeEngine::extract_playlist_id(yt_url))
+            : yt_url;
+        start_youtube_playlist_flow(pl_url);
+        return;
+    }
+
+    if (yt_kind == YouTubeUrlKind::SINGLE_VIDEO || yt_kind == YouTubeUrlKind::VIDEO_IN_PLAYLIST) {
+        std::string offer_pl_id = (yt_kind == YouTubeUrlKind::VIDEO_IN_PLAYLIST && !info.prefer_single_video)
+            ? YouTubeEngine::extract_playlist_id(yt_url)
+            : "";
+
+        GtkWidget* loading_dlg = gtk_window_new();
+        gtk_window_set_title(GTK_WINDOW(loading_dlg), "OpenDM - Analyzing Video");
+        gtk_window_set_modal(GTK_WINDOW(loading_dlg), TRUE);
+        gtk_window_set_transient_for(GTK_WINDOW(loading_dlg), parent);
+        gtk_window_set_default_size(GTK_WINDOW(loading_dlg), 380, 145);
+        gtk_window_set_resizable(GTK_WINDOW(loading_dlg), FALSE);
+
+        GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+        gtk_widget_set_margin_start(box, 18);
+        gtk_widget_set_margin_end(box, 18);
+        gtk_widget_set_margin_top(box, 18);
+        gtk_widget_set_margin_bottom(box, 18);
+        gtk_window_set_child(GTK_WINDOW(loading_dlg), box);
+
+        GtkWidget* spinner = gtk_spinner_new();
+        gtk_spinner_start(GTK_SPINNER(spinner));
+        gtk_widget_set_size_request(spinner, 28, 28);
+        gtk_box_append(GTK_BOX(box), spinner);
+
+        GtkWidget* lbl = gtk_label_new("Resolving YouTube video streams via OpenDM Engine...");
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.5f);
+        gtk_box_append(GTK_BOX(box), lbl);
+
+        GtkWidget* btn_cancel = gtk_button_new_with_label("Cancel");
+        gtk_widget_set_halign(btn_cancel, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(box), btn_cancel);
+
+        auto cancel_flag = std::make_shared<std::atomic<bool>>(false);
+        auto modal_alive = std::make_shared<std::atomic<bool>>(true);
+
+        struct VidCancelCtx {
+            std::shared_ptr<std::atomic<bool>> cancel_flag;
+            std::shared_ptr<std::atomic<bool>> modal_alive;
+            GtkWidget* dlg;
+        };
+        auto* vctx = new VidCancelCtx{cancel_flag, modal_alive, loading_dlg};
+        g_signal_connect_swapped(btn_cancel, "clicked", G_CALLBACK(+[](VidCancelCtx* c) {
+            c->cancel_flag->store(true);
+            if (c->modal_alive->exchange(false) && GTK_IS_WIDGET(c->dlg)) {
+                gtk_window_destroy(GTK_WINDOW(c->dlg));
+            }
+        }), vctx);
+        g_signal_connect_swapped(loading_dlg, "close-request", G_CALLBACK(+[](VidCancelCtx* c) -> gboolean {
+            c->cancel_flag->store(true);
+            c->modal_alive->store(false);
+            return FALSE;
+        }), vctx);
+        g_signal_connect_swapped(loading_dlg, "destroy", G_CALLBACK(+[](VidCancelCtx* c) {
+            c->modal_alive->store(false);
+            delete c;
+        }), vctx);
+
+        gtk_window_present(GTK_WINDOW(loading_dlg));
+
+        struct WorkerData {
+            MainWindow* main_win;
+            std::shared_ptr<std::atomic<bool>> win_alive;
+            std::shared_ptr<std::atomic<bool>> modal_alive;
+            std::shared_ptr<std::atomic<bool>> cancel_flag;
+            GtkWidget* loading_dlg;
+            DownloadPromptInfo original_info;
+            std::string yt_url;
+            std::string offer_pl_id;
+            YouTubeVideoInfo yt_info;
+            std::string err;
+            bool success{false};
+        };
+
+        auto win_alive = alive_;
+        QueueManager::instance().track_background_task(std::async(
+            std::launch::async,
+            [this, win_alive, modal_alive, cancel_flag, loading_dlg, info, yt_url, offer_pl_id]() {
+                auto* wd = new WorkerData{
+                    this, win_alive, modal_alive, cancel_flag, loading_dlg, info, yt_url, offer_pl_id, {}, "", false};
+                wd->success = YouTubeEngine::extract_video_info(wd->yt_url, wd->yt_info, &wd->err, cancel_flag.get());
+
+                g_idle_add(+[](gpointer p) -> gboolean {
+                    std::unique_ptr<WorkerData> d(static_cast<WorkerData*>(p));
+                    if (!d->win_alive->load() || !d->main_win->window_) {
+                        return G_SOURCE_REMOVE;
+                    }
+                    if (d->modal_alive->exchange(false) && GTK_IS_WIDGET(d->loading_dlg)) {
                         gtk_window_destroy(GTK_WINDOW(d->loading_dlg));
+                    }
+                    if (d->cancel_flag->load()) {
+                        d->main_win->finish_prompt();
+                        return G_SOURCE_REMOVE;
+                    }
 
-                        if (d->success && d->yt_info.has_playable_formats()) {
-                            GtkWindow* win_parent = GTK_WINDOW(d->main_win->window_);
-                            YouTubeFormatDialog::show(win_parent, d->yt_info, [win = d->main_win](DownloadInfoAction action, const DownloadPromptInfo& prompt) {
-                                if (action == DownloadInfoAction::CANCEL) return;
+                    GtkWindow* win_parent = GTK_WINDOW(d->main_win->window_);
+                    MainWindow* win = d->main_win;
+                    auto w_alive = d->win_alive;
 
-                                std::string dest_file = (fs::path(prompt.destination_dir) / (prompt.filename.empty() ? "video.mp4" : prompt.filename)).string();
+                    if (d->success && d->yt_info.has_playable_formats()) {
+                        YouTubeFormatDialog::SwitchPlaylistCallback sw_cb = nullptr;
+                        if (!d->offer_pl_id.empty()) {
+                            std::string pl_url = "https://www.youtube.com/playlist?list=" + d->offer_pl_id;
+                            sw_cb = [win, w_alive, pl_url]() {
+                                if (w_alive->load() && win->window_) {
+                                    win->start_youtube_playlist_flow(pl_url);
+                                }
+                            };
+                        }
+
+                        YouTubeFormatDialog::show(win_parent, d->yt_info, [win, w_alive](DownloadInfoAction action, const DownloadPromptInfo& prompt) {
+                            if (!w_alive->load() || !win->window_) return;
+                            if (action != DownloadInfoAction::CANCEL) {
+                                std::string dest_file = prompt.save_as_path;
+                                if (dest_file.empty()) {
+                                    dest_file = (fs::path(prompt.destination_dir) / (prompt.filename.empty() ? "video.mp4" : prompt.filename)).string();
+                                }
                                 std::error_code ec;
                                 fs::create_directories(fs::path(dest_file).parent_path(), ec);
 
@@ -984,12 +1317,14 @@ void MainWindow::prompt_download(const DownloadPromptInfo& info) {
                                 std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++);
 
                                 auto session = std::make_shared<DownloadSession>(id, prompt.url, dest_file);
+                                session->set_category(prompt.category.empty() ? "Video" : prompt.category);
                                 if (!prompt.audio_stream_url.empty()) {
                                     session->set_audio_stream_url(prompt.audio_stream_url);
                                 }
                                 if (!prompt.user_agent.empty()) {
                                     session->set_header("User-Agent", prompt.user_agent);
                                 }
+                                session->set_header("Referer", "https://www.youtube.com/");
 
                                 bool start_now = (action == DownloadInfoAction::START_NOW);
                                 QueueManager::instance().get_main_queue().add_session(session, start_now);
@@ -998,12 +1333,13 @@ void MainWindow::prompt_download(const DownloadPromptInfo& info) {
                                 if (start_now) {
                                     win->on_row_activated(id);
                                 }
-                            });
-                        } else {
-                            // Fallback to standard prompt dialog if network extraction could not parse formats
-                            GtkWindow* win_parent = GTK_WINDOW(d->main_win->window_);
-                            DownloadInfoDialog::show(win_parent, d->original_info, [win = d->main_win](DownloadInfoAction action, const DownloadInfoParams& res) {
-                                if (action == DownloadInfoAction::CANCEL) return;
+                            }
+                            win->finish_prompt();
+                        }, std::move(sw_cb));
+                    } else {
+                        DownloadInfoDialog::show(win_parent, d->original_info, [win, w_alive](DownloadInfoAction action, const DownloadInfoParams& res) {
+                            if (!w_alive->load() || !win->window_) return;
+                            if (action != DownloadInfoAction::CANCEL) {
                                 std::string dest_file = res.save_as_path;
                                 if (dest_file.empty()) {
                                     dest_file = (fs::path(res.destination_dir) / (res.filename.empty() ? "download.bin" : res.filename)).string();
@@ -1023,52 +1359,52 @@ void MainWindow::prompt_download(const DownloadPromptInfo& info) {
                                 QueueManager::instance().get_main_queue().add_session(session, start_now);
                                 win->refresh_downloads_list();
                                 if (start_now) win->on_row_activated(id);
-                            });
-                        }
-                        delete d;
-                        return G_SOURCE_REMOVE;
-                    }, wd);
-                }).detach();
-            } else {
-                DownloadInfoDialog::show(parent, data->info, [win = data->main_win](DownloadInfoAction action, const DownloadInfoParams& res) {
-                    if (action == DownloadInfoAction::CANCEL) {
-                        return;
+                            }
+                            win->finish_prompt();
+                        });
                     }
+                    return G_SOURCE_REMOVE;
+                }, wd);
+            }));
+        return;
+    }
 
-                    std::string dest_file = res.save_as_path;
-                    if (dest_file.empty()) {
-                        dest_file = (fs::path(res.destination_dir) / (res.filename.empty() ? "download.bin" : res.filename)).string();
-                    }
+    auto w_alive = alive_;
+    MainWindow* win = this;
+    DownloadInfoDialog::show(parent, info, [win, w_alive](DownloadInfoAction action, const DownloadPromptInfo& res) {
+        if (!w_alive->load() || !win->window_) return;
+        if (action != DownloadInfoAction::CANCEL) {
+            std::string dest_file = res.save_as_path;
+            if (dest_file.empty()) {
+                dest_file = (fs::path(res.destination_dir) / (res.filename.empty() ? "download.bin" : res.filename)).string();
+            }
 
-                    std::error_code ec;
-                    fs::create_directories(fs::path(dest_file).parent_path(), ec);
+            std::error_code ec;
+            fs::create_directories(fs::path(dest_file).parent_path(), ec);
 
-                    static uint64_t counter = 1;
-                    std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++);
+            static uint64_t counter = 1;
+            std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++);
 
-                    auto session = std::make_shared<DownloadSession>(id, res.url, dest_file);
-                    if (!res.audio_stream_url.empty()) {
-                        session->set_audio_stream_url(res.audio_stream_url);
-                    }
-                    SiteLogonManager::instance().apply_to_session(*session, res.url);
-                    if (!res.username.empty()) session->set_credentials(res.username, res.password);
-                    if (!res.referer.empty()) session->set_header("Referer", res.referer);
-                    if (!res.cookies.empty()) session->set_header("Cookie", res.cookies);
-                    if (!res.user_agent.empty()) session->set_header("User-Agent", res.user_agent);
+            auto session = std::make_shared<DownloadSession>(id, res.url, dest_file);
+            if (!res.audio_stream_url.empty()) {
+                session->set_audio_stream_url(res.audio_stream_url);
+            }
+            SiteLogonManager::instance().apply_to_session(*session, res.url);
+            if (!res.username.empty()) session->set_credentials(res.username, res.password);
+            if (!res.referer.empty()) session->set_header("Referer", res.referer);
+            if (!res.cookies.empty()) session->set_header("Cookie", res.cookies);
+            if (!res.user_agent.empty()) session->set_header("User-Agent", res.user_agent);
 
-                    bool start_now = (action == DownloadInfoAction::START_NOW);
-                    QueueManager::instance().get_main_queue().add_session(session, start_now);
-                    win->refresh_downloads_list();
+            bool start_now = (action == DownloadInfoAction::START_NOW);
+            QueueManager::instance().get_main_queue().add_session(session, start_now);
+            win->refresh_downloads_list();
 
-                    if (start_now) {
-                        win->on_row_activated(id);
-                    }
-                });
+            if (start_now) {
+                win->on_row_activated(id);
             }
         }
-        delete data;
-        return G_SOURCE_REMOVE;
-    }, pwd);
+        win->finish_prompt();
+    });
 }
 
 void MainWindow::on_add_url_clicked() {
@@ -1144,7 +1480,19 @@ void MainWindow::on_add_url_clicked() {
 }
 
 void MainWindow::add_download_url(const std::string& url, const std::string& path,
-                                  const std::string& filename, bool start_now) {
+                                  const std::string& filename, bool start_now,
+                                  bool force_playlist) {
+    if (!start_now && (YouTubeEngine::is_pure_playlist_url(url) ||
+                       (force_playlist && YouTubeEngine::is_playlist_url(url)))) {
+        if (!prompt_in_progress_) {
+            prompt_in_progress_ = true;
+            std::string pl_url = YouTubeEngine::is_pure_playlist_url(url)
+                ? url
+                : ("https://www.youtube.com/playlist?list=" + YouTubeEngine::extract_playlist_id(url));
+            start_youtube_playlist_flow(pl_url, true);
+        }
+        return;
+    }
     if (start_now) {
         DownloadPromptInfo info;
         info.url = url;
@@ -1153,6 +1501,7 @@ void MainWindow::add_download_url(const std::string& url, const std::string& pat
             ? DownloadSession::extract_filename_from_url(url)
             : DownloadSession::sanitize_filename(DownloadSession::url_decode(filename));
         info.category = QueueManager::detect_category(info.filename);
+        info.force_playlist = force_playlist;
         prompt_download(info);
     } else {
         std::string dest_dir = path.empty() ? (fs::path(getenv("HOME") ? getenv("HOME") : "/home/nader") / "Downloads").string() : path;
