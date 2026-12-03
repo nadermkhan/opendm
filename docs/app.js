@@ -1,22 +1,97 @@
 (() => {
-  const tabBtns = document.querySelectorAll(".tab-btn");
+  const liveStatus = document.getElementById("live-status");
+  const announce = (msg) => {
+    if (liveStatus) liveStatus.textContent = msg;
+  };
+
+  // Accessible platform screenshot tabs (click + Left/Right keyboard navigation)
+  const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
   const winGallery = document.getElementById("gallery-win32");
   const linuxGallery = document.getElementById("gallery-linux");
 
-  for (const btn of tabBtns) {
-    btn.addEventListener("click", () => {
-      const target = btn.getAttribute("data-platform");
-      for (const b of tabBtns) {
-        const active = b === btn;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-selected", active ? "true" : "false");
+  function selectPlatform(targetBtn) {
+    const target = targetBtn.getAttribute("data-platform");
+    for (const b of tabBtns) {
+      const active = b === targetBtn;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+    }
+    if (winGallery && linuxGallery) {
+      winGallery.classList.toggle("hidden", target !== "win32");
+      linuxGallery.classList.toggle("hidden", target !== "linux");
+    }
+  }
+
+  tabBtns.forEach((btn, idx) => {
+    btn.addEventListener("click", () => selectPlatform(btn));
+    btn.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        const nextIdx =
+          ev.key === "ArrowRight"
+            ? (idx + 1) % tabBtns.length
+            : (idx - 1 + tabBtns.length) % tabBtns.length;
+        tabBtns[nextIdx].focus();
+        selectPlatform(tabBtns[nextIdx]);
       }
-      if (winGallery && linuxGallery) {
-        winGallery.classList.toggle("hidden", target !== "win32");
-        linuxGallery.classList.toggle("hidden", target !== "linux");
+    });
+  });
+
+  // Copy-to-clipboard buttons for CLI snippets
+  for (const copyBtn of document.querySelectorAll(".copy-btn")) {
+    copyBtn.addEventListener("click", async () => {
+      const text = copyBtn.getAttribute("data-copy") || "";
+      if (!text || !navigator.clipboard?.writeText) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = copyBtn.textContent;
+        copyBtn.textContent = "Copied";
+        announce(`Copied command: ${text}`);
+        setTimeout(() => {
+          copyBtn.textContent = orig;
+        }, 1600);
+      } catch {
+        // Ignore clipboard permission errors
       }
     });
   }
+
+  // Accessible screenshot lightbox with Escape + focus return
+  const lightbox = document.getElementById("lightbox");
+  const lightboxImg = document.getElementById("lightbox-img");
+  const lightboxCap = document.getElementById("lightbox-caption");
+  const lightboxClose = document.getElementById("lightbox-close");
+  let lastTrigger = null;
+
+  function openLightbox(trigger) {
+    if (!lightbox || !lightboxImg || !lightboxCap) return;
+    lastTrigger = trigger;
+    lightboxImg.src = trigger.getAttribute("data-src") || "";
+    lightboxImg.alt = trigger.querySelector("img")?.alt || "";
+    lightboxCap.textContent = trigger.getAttribute("data-caption") || "";
+    lightbox.classList.remove("hidden");
+    lightboxClose?.focus();
+  }
+
+  function closeLightbox() {
+    if (!lightbox || lightbox.classList.contains("hidden")) return;
+    lightbox.classList.add("hidden");
+    if (lightboxImg) lightboxImg.src = "";
+    lastTrigger?.focus?.();
+    lastTrigger = null;
+  }
+
+  for (const zoomBtn of document.querySelectorAll(".img-zoom-btn")) {
+    zoomBtn.addEventListener("click", () => openLightbox(zoomBtn));
+  }
+
+  lightboxClose?.addEventListener("click", closeLightbox);
+  for (const backdrop of document.querySelectorAll("[data-close-lightbox]")) {
+    backdrop.addEventListener("click", closeLightbox);
+  }
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") closeLightbox();
+  });
 
   // Progressive enhancement: resolve direct asset download links from latest GitHub Release
   fetch("https://api.github.com/repos/nadermkhan/opendm/releases/latest", {
