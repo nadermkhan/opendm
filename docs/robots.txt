@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://nadermkhan.github.io/opendm/sitemap.xml

@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenDM — Free Open-Source High-Speed Download Manager for Windows &amp; Linux</title>
+  <meta name="description" content="OpenDM is a fast, native C++20 open-source download manager for Windows (Win32) and Linux (GTK4) featuring 32-part dynamic segmentation, YouTube 4K &amp; audio extraction, browser integration for Firefox and Chromium, and zero telemetry.">
+  <meta name="keywords" content="OpenDM, open source download manager, IDM alternative, Linux download manager, Windows download accelerator, YouTube downloader, Firefox download extension, multipart download manager, GTK4, Win32">
+  <meta name="author" content="Nader Mahbub Khan">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta name="theme-color" content="#0284c7">
+  <link rel="canonical" href="https://nadermkhan.github.io/opendm/">
+
+  <!-- Icons -->
+  <link rel="icon" type="image/svg+xml" href="assets/opendm.svg">
+  <link rel="icon" type="image/png" sizes="128x128" href="assets/opendm-128.png">
+  <link rel="apple-touch-icon" sizes="512x512" href="assets/opendm-512.png">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="OpenDM">
+  <meta property="og:title" content="OpenDM — Open-Source High-Speed Download Accelerator">
+  <meta property="og:description" content="Native C++20 download manager for Windows and Linux with 32-thread dynamic segmentation, YouTube 4K &amp; audio extraction, remote ZIP preview, and official Firefox &amp; Chromium integration.">
+  <meta property="og:url" content="https://nadermkhan.github.io/opendm/">
+  <meta property="og:image" content="https://nadermkhan.github.io/opendm/screenshots/win32_main_window.png">
+  <meta property="og:image:alt" content="OpenDM Windows main interface showing active multipart downloads">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="OpenDM — Free Open-Source Download Manager (Windows &amp; Linux)">
+  <meta name="twitter:description" content="32-thread dynamic segmentation, YouTube 4K/Audio extraction, native C++ MP4 muxing, and official Firefox Add-on. GPL-3.0, zero telemetry.">
+  <meta name="twitter:image" content="https://nadermkhan.github.io/opendm/screenshots/win32_main_window.png">
+
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- Structured Data (SoftwareApplication + FAQPage) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "OpenDM",
+        "alternateName": "Open Download Manager",
+        "description": "High-speed, native C++20 cross-platform download accelerator for Windows (Win32) and Linux (GTK4) featuring dynamic multipart segmentation, YouTube 4K & audio extraction, native ISOBMFF muxing, remote ZIP preview, and browser integration.",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Windows 10, Windows 11, Linux",
+        "softwareVersion": "1.0.0",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "url": "https://nadermkhan.github.io/opendm/",
+        "downloadUrl": "https://github.com/nadermkhan/opendm/releases/latest",
+        "installUrl": "https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/",
+        "screenshot": [
+          "https://nadermkhan.github.io/opendm/screenshots/win32_main_window.png",
+          "https://nadermkhan.github.io/opendm/screenshots/main_window.png",
+          "https://nadermkhan.github.io/opendm/screenshots/win32_youtube_options.png"
+        ],
+        "author": {
+          "@type": "Person",
+          "name": "Nader Mahbub Khan",
+          "url": "https://github.com/nadermkhan"
+        },
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What platforms does OpenDM support?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "OpenDM runs natively on Windows 10/11 (built on the Win32 API) and Linux (built on GTK4), with browser integration for Firefox, Chrome, Brave, Edge, Vivaldi, and Opera."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does OpenDM accelerate downloads?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "OpenDM splits HTTP/HTTPS downloads dynamically mid-flight into up to 32 concurrent connections using a 204 KB minimum split threshold and assembles completed parts cleanly without connection teardown."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Where can I install the OpenDM browser extension?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The OpenDM Integration Module is officially published on Firefox Add-ons (AMO), and unpacked/ZIP builds for Chrome, Brave, Edge, Vivaldi, and Opera are included with every GitHub Release."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does OpenDM collect telemetry or track downloads?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. OpenDM is licensed under GPL-3.0 with zero telemetry, zero ads, and zero remote tracking."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a class="brand" href="#top" aria-label="OpenDM Home">
+        <img src="assets/opendm.svg" alt="OpenDM Logo" width="32" height="32">
+        <span>OpenDM</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#download">Download</a>
+        <a href="#browser">Browser Extension</a>
+        <a href="#faq">FAQ</a>
+        <a class="nav-gh" href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill-row">
+            <span class="pill">Native C++20</span>
+            <span class="pill">GPL-3.0 Open Source</span>
+            <span class="pill">Zero Telemetry</span>
+          </div>
+          <h1>High-Speed Native Download Manager for Windows &amp; Linux</h1>
+          <p class="hero-lead">
+            OpenDM pairs authentic dynamic 32-part download acceleration with native Win32 and GTK4 interfaces,
+            YouTube 4K &amp; audio extraction, remote ZIP inspection, and direct Firefox &amp; Chromium integration.
+          </p>
+          <div class="cta-row">
+            <a id="cta-primary" class="btn btn-primary" href="https://github.com/nadermkhan/opendm/releases/latest" target="_blank" rel="noopener">
+              Download Latest Release
+            </a>
+            <a class="btn btn-firefox" href="https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/" target="_blank" rel="noopener">
+              Get Firefox Add-on
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">
+              View Source
+            </a>
+          </div>
+          <p id="release-meta" class="release-meta">
+            Available for Windows 10/11 (x64 Portable) &amp; Linux (amd64 .deb / .tar.gz)
+          </p>
+        </div>
+
+        <div class="hero-visual">
+          <figure class="screenshot-frame">
+            <img src="screenshots/win32_main_window.png" alt="OpenDM Windows Win32 main interface displaying download categories and active transfers" width="1024" height="640" loading="eager">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats-strip" aria-label="Key specifications">
+      <div class="container stats-grid">
+        <div class="stat-card">
+          <strong>32</strong>
+          <span>Dynamic Parallel Connections</span>
+        </div>
+        <div class="stat-card">
+          <strong>4K + Audio</strong>
+          <span>Pure C++ ISOBMFF MP4 Muxer</span>
+        </div>
+        <div class="stat-card">
+          <strong>Win32 + GTK4</strong>
+          <span>Zero Electron / Zero Bloat</span>
+        </div>
+        <div class="stat-card">
+          <strong>0%</strong>
+          <span>Telemetry, Ads, or Tracking</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for Maximum Throughput and Zero Bloat</h2>
+          <p>Engineered in modern C++20 with libcurl, zlib, and native platform toolkits.</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <h3>Dynamic Multipart Segmentation</h3>
+            <p>Splits active transfers mid-flight across up to 32 threads without tearing down fast sockets, keeping every worker busy down to the 204 KB split threshold.</p>
+          </article>
+          <article class="feature-card">
+            <h3>YouTube 4K, Playlists &amp; Audio</h3>
+            <p>Extracts adaptive 4K/60fps video, playlists, and audio-only M4A/WebM streams natively without external scripts, muxing audio and video cleanly.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Native ISOBMFF Muxer</h3>
+            <p>Combines separate adaptive video and audio streams into fast-start MP4 containers in pure C++ with optional FFmpeg support for WebM/MKV.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Webpage Video &amp; Audio Panel</h3>
+            <p>Automatically detects HTML5 video, compact audio bars, streaming HLS/DASH playlists, and YouTube Music tracks right on the webpage.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Remote ZIP Preview</h3>
+            <p>Reads remote archive Central Directories via HTTP Range requests so you can inspect and extract individual files without downloading the full ZIP.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Queues, Grabber &amp; Speed Limiter</h3>
+            <p>Schedule batch downloads, crawl websites with domain/content filters, import IDM <code>.ef2</code> batches, and cap bandwidth globally or per file.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Native Desktop Experience</h2>
+          <p>Authentic native controls on Windows (Win32 + GDI+ High-DPI) and Linux (GTK4).</p>
+        </div>
+
+        <div class="tab-bar" role="tablist" aria-label="Platform Screenshots">
+          <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-platform="win32">Windows (Win32)</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-platform="linux">Linux (GTK4)</button>
+        </div>
+
+        <div id="gallery-win32" class="gallery-grid">
+          <figure class="gallery-card">
+            <img src="screenshots/win32_main_window.png" alt="OpenDM Windows main download manager window" loading="lazy">
+            <figcaption>Main Window &amp; Category Tree</figcaption>
+          </figure>
+          <figure class="gallery-card">
+            <img src="screenshots/win32_download_progress.png" alt="OpenDM Windows multipart download progress visualizer" loading="lazy">
+            <figcaption>Multipart Progress &amp; Speed Visualizer</figcaption>
+          </figure>
+          <figure class="gallery-card">
+            <img src="screenshots/win32_youtube_options.png" alt="OpenDM Windows YouTube quality and audio selector dialog" loading="lazy">
+            <figcaption>YouTube 4K &amp; Audio Selector</figcaption>
+          </figure>
+          <figure class="gallery-card">
+            <img src="screenshots/win32_download_file_info.png" alt="OpenDM Windows pre-download file information dialog" loading="lazy">
+            <figcaption>Pre-Download File Info Prompt</figcaption>
+          </figure>
+        </div>
+
+        <div id="gallery-linux" class="gallery-grid hidden">
+          <figure class="gallery-card">
+            <img src="screenshots/main_window.png" alt="OpenDM Linux GTK4 main window" loading="lazy">
+            <figcaption>Linux GTK4 Main Interface</figcaption>
+          </figure>
+          <figure class="gallery-card">
+            <img src="screenshots/download_progress.png" alt="OpenDM Linux GTK4 download progress window" loading="lazy">
+            <figcaption>GTK4 Progress &amp; Connection Map</figcaption>
+          </figure>
+          <figure class="gallery-card">
+            <img src="screenshots/download_file_info.png" alt="OpenDM Linux GTK4 download file info dialog" loading="lazy">
+            <figcaption>Pre-Download File Info Dialog</figcaption>
+          </figure>
+          <figure class="gallery-card">
+            <img src="screenshots/download_queue.png" alt="OpenDM Linux GTK4 download queue manager" loading="lazy">
+            <figcaption>Download Queue &amp; Scheduler</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Download &amp; Install OpenDM</h2>
+          <p>Prebuilt packages are published automatically via GitHub Releases.</p>
+        </div>
+
+        <div class="download-grid">
+          <div class="download-card">
+            <h3>Windows 10 / 11 (64-bit)</h3>
+            <p>Portable Win32 package including <code>opendm.exe</code>, <code>opendm-native-host.exe</code>, and browser extensions.</p>
+            <a id="dl-win" class="btn btn-primary" href="https://github.com/nadermkhan/opendm/releases/latest" target="_blank" rel="noopener">Download Windows x64 ZIP</a>
+            <pre><code>.\opendm.exe --register-native-host</code></pre>
+          </div>
+
+          <div class="download-card">
+            <h3>Linux (Debian / Ubuntu / Portable)</h3>
+            <p>Native GTK4 <code>.deb</code> package and portable <code>.tar.gz</code> archive with desktop launcher and native host installer.</p>
+            <a id="dl-linux" class="btn btn-primary" href="https://github.com/nadermkhan/opendm/releases/latest" target="_blank" rel="noopener">Download Linux .deb / .tar.gz</a>
+            <pre><code>sudo apt install ./OpenDM-Linux-amd64.deb</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="browser" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Browser Integration</h2>
+          <p>Seamless Native Messaging bridge for Firefox and Chromium browsers.</p>
+        </div>
+
+        <div class="download-grid">
+          <div class="download-card">
+            <h3>Firefox (Official AMO Store)</h3>
+            <p>Install the signed <strong>OpenDM Integration Module</strong> directly from Mozilla Add-ons with automatic updates.</p>
+            <a class="btn btn-firefox" href="https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/" target="_blank" rel="noopener">Install from Firefox Add-ons</a>
+          </div>
+
+          <div class="download-card">
+            <h3>Chrome / Brave / Edge / Vivaldi / Opera</h3>
+            <p>Load the included unpacked Chromium extension from the release archive or build locally with Node.js:</p>
+            <pre><code>node extension/scripts/build.mjs</code></pre>
+            <p class="small-note">Load <code>dist/extension/chromium/</code> in <code>chrome://extensions/</code> with Developer mode enabled.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Frequently Asked Questions</h2>
+        </div>
+
+        <div class="faq-list">
+          <details open>
+            <summary>How is OpenDM different from other download managers?</summary>
+            <p>OpenDM is written in pure C++20 using native Win32 API on Windows and native GTK4 on Linux—no Electron runtime, no background telemetry, and authentic dynamic mid-flight chunk splitting.</p>
+          </details>
+          <details>
+            <summary>Does the browser extension work on both videos and webpage audio?</summary>
+            <p>Yes. The OpenDM Integration Module detects HTML5 video, compact audio players, streaming audio/HLS/DASH manifests, and YouTube / YouTube Music tracks.</p>
+          </details>
+          <details>
+            <summary>How do I connect the Firefox or Chrome extension to the desktop app?</summary>
+            <p>On Windows, launching <code>opendm.exe</code> registers the Native Messaging host automatically (or use <strong>Options -&gt; Register Browser Extension Host</strong>). On Linux, run <code>./install_desktop.sh</code> or install the <code>.deb</code> package.</p>
+          </details>
+          <details>
+            <summary>Is OpenDM completely free and open source?</summary>
+            <p>Yes. OpenDM is released under the GNU General Public License v3.0 (GPL-3.0). You can inspect, build, and contribute to the full source code on GitHub.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <p>OpenDM — Created by <a href="https://github.com/nadermkhan" target="_blank" rel="noopener">Nader Mahbub Khan</a> • Licensed under GPL-3.0</p>
+      <div class="footer-links">
+        <a href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/nadermkhan/opendm/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/" target="_blank" rel="noopener">Firefox Add-on</a>
+        <a href="https://github.com/nadermkhan/opendm/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

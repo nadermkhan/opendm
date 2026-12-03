@@ -11,12 +11,13 @@
 [![Tests: 100% Passing](https://img.shields.io/badge/Tests-7%2F7%20Passed-brightgreen.svg?style=for-the-badge)](tests/)
 [![Release Workflow](https://img.shields.io/github/actions/workflow/status/nadermkhan/opendm/release.yml?style=for-the-badge&label=Release)](.github/workflows/release.yml)
 [![Firefox Add-on](https://img.shields.io/badge/Firefox%20Add--on-Available-FF7139.svg?style=for-the-badge&logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/)
+[![Official Website](https://img.shields.io/badge/Website-opendm-0ea5e9.svg?style=for-the-badge)](https://nadermkhan.github.io/opendm/)
 [![Zero Telemetry](https://img.shields.io/badge/Telemetry-0%25%20(None)-success.svg?style=for-the-badge)](SECURITY.md)
 
 **A high-performance, native C++20 recreation of Internet Download Manager (IDM) for Windows (Win32 API) and Linux (GTK4).**  
-*Created by [Nader Mahbub Khan](https://github.com/nadermkhan).*
+*Created by [Nader Mahbub Khan](https://github.com/nadermkhan) • Official Website: [nadermkhan.github.io/opendm](https://nadermkhan.github.io/opendm/)*
 
-[Screenshots](#screenshots) • [Features](#features) • [Quick Start](#quick-start) • [Browser Integration](#browser-integration) • [CLI Usage](#command-line-usage) • [License](#license--attribution)
+[Website](https://nadermkhan.github.io/opendm/) • [Screenshots](#screenshots) • [Features](#features) • [Quick Start](#quick-start) • [Browser Integration](#browser-integration) • [CLI Usage](#command-line-usage) • [License](#license--attribution)
 
 </div>
 
