@@ -41,7 +41,17 @@
         "https://*/*"
       ],
       "js": [
-        "content/media_panel.js",
+        "content/media_panel.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
         "content/link_scanner.js"
       ],
       "run_at": "document_end",

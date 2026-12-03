@@ -123,12 +123,24 @@ let mockYtOptions = [
     container: "mp4",
     video_url: "https://rr1.googlevideo.com/videoplayback?itag=137",
     audio_url: "https://rr1.googlevideo.com/videoplayback?itag=140",
+    user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19",
     size_str: "42 MB",
     is_audio: false,
     is_muxed: true,
   },
+  {
+    label: "Audio Only - M4A (128 kbps) - 3.8 MB",
+    quality: "128 kbps",
+    container: "M4A",
+    url: "https://rr1.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4",
+    user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19",
+    size_str: "3.8 MB",
+    is_audio: true,
+    is_muxed: false,
+  },
 ];
 
+const runtimeListeners = [];
 const mockExt = {
   runtime: {
     getURL: (p) => "chrome-extension://ekehfpkieofbbgakjbmefknbbabjpoog/" + p,
@@ -143,7 +155,7 @@ const mockExt = {
       if (cb) cb(resp);
       return Promise.resolve(resp);
     },
-    onMessage: { addListener: () => {} },
+    onMessage: { addListener: (fn) => runtimeListeners.push(fn) },
   },
 };
 
@@ -248,7 +260,92 @@ setTimeout(() => {
     menu.children[0].dispatch("click", { stopPropagation: () => {} });
     const ytDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
     assert(ytDl && ytDl.audioUrl && ytDl.audioUrl.includes("itag=140"), "Muxed YT option must pass clean separate audioUrl");
+    assert(ytDl.userAgent && ytDl.userAgent.includes("youtube.vr"), "YT option must preserve extracted InnerTube userAgent");
     console.log("[PASS] YouTube native extraction dropdown, dual-stream & playlist dispatch verified");
-    console.log("All OpenDM Media Hover Panel tests passed!");
+
+    // YouTube Music automatic audio panel & audio-first ordering test
+    mockWin.location.hostname = "music.youtube.com";
+    mockWin.location.href = "https://music.youtube.com/watch?v=abcDEF98765";
+    mockDoc.title = "Synthwave Track - YouTube Music";
+    mockDoc.dispatch("yt-navigate-finish", {});
+
+    setTimeout(() => {
+      const labelNode = bar.children.find((c) => c.className === "opendm-label");
+      assert.strictEqual(panel.style.display, "block", "YouTube Music watch page must auto-show audio panel");
+      assert.strictEqual(labelNode.textContent, "Download this audio", "YouTube Music panel must display 'Download this audio'");
+      menu.style.display = "none";
+      bar.dispatch("click", { stopPropagation: () => {} });
+      assert(
+        (menu.children[0]?.children[0]?.textContent || "").includes("Audio Only"),
+        "YouTube Music dropdown must rank Audio Only format first"
+      );
+      menu.children[0].dispatch("click", { stopPropagation: () => {} });
+      const ytmDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
+      assert(ytmDl && ytmDl.filename.endsWith(".m4a"), "YouTube Music audio download must use lowercase .m4a filename");
+      console.log("[PASS] YouTube Music automatic audio panel & audio-first ordering verified");
+
+      // Non-YouTube compact <audio controls> hover (< 80px height) & page-level docked audio stream test
+      mockWin.location.hostname = "soundcloud.example.com";
+      mockWin.location.href = "https://soundcloud.example.com/artist/track";
+      mockDoc.title = "Indie Song";
+      mockMedia = [
+        {
+          url: "https://cf-media.sndcdn.com/track_128k.mp3",
+          ext: "mp3",
+          contentType: "audio/mpeg",
+          size: 6291456,
+          isAudio: true,
+          filename: "Indie Song.mp3",
+        },
+      ];
+      runtimeListeners.forEach((fn) => fn({ type: "OPENDM_MEDIA_UPDATE", media: mockMedia }));
+      assert.strictEqual(panel.style.display, "block", "Sniffed audio stream must auto-show docked audio panel on webpage");
+      assert.strictEqual(labelNode.textContent, "Download this audio", "Docked audio panel must say 'Download this audio'");
+
+      // Dismiss button hides current track, and new audio track re-shows panel
+      const closeNode = bar.children.find((c) => c.className === "opendm-close");
+      closeNode.dispatch("click", { stopPropagation: () => {} });
+      assert.strictEqual(panel.style.display, "none", "Clicking dismiss must hide docked audio panel");
+
+      mockMedia = [
+        ...mockMedia,
+        {
+          url: "https://cf-media.sndcdn.com/track_next.mp3",
+          ext: "mp3",
+          contentType: "audio/mpeg",
+          size: 5100000,
+          isAudio: true,
+          filename: "Next Song.mp3",
+        },
+      ];
+      runtimeListeners.forEach((fn) => fn({ type: "OPENDM_MEDIA_UPDATE", media: mockMedia }));
+      assert.strictEqual(panel.style.display, "block", "New audio stream must re-surface docked audio panel");
+
+      // Hovering a compact 42px-tall <audio controls> element positions bar above controls
+      const htmlAudio = new MockNode("AUDIO");
+      const audioSrc = new MockNode("SOURCE");
+      audioSrc.src = "https://cdn.example.com/podcast_ep1.mp3";
+      audioSrc.type = "audio/mpeg";
+      htmlAudio.appendChild(audioSrc);
+      htmlAudio._rect = { top: 200, bottom: 242, left: 120, right: 420, width: 300, height: 42 };
+      mockDoc.body.appendChild(htmlAudio);
+
+      setTimeout(() => {
+        mockDoc.dispatch("mousemove", {
+          clientX: 250,
+          clientY: 220,
+          composedPath: () => [htmlAudio, mockDoc.body],
+        });
+        assert.strictEqual(panel.style.display, "block", "Compact 42px <audio> element must trigger hover panel");
+        assert.strictEqual(panel.style.top, "166px", "Compact <audio> hover panel must position above controls (top - 34)");
+        assert.strictEqual(labelNode.textContent, "Download this audio", "Hovered <audio> must display 'Download this audio'");
+        menu.style.display = "none";
+        bar.dispatch("click", { stopPropagation: () => {} });
+        const menuLabels = menu.children.map((c) => c.children[0]?.textContent || "");
+        assert(menuLabels.some((l) => l.includes("podcast_ep1.mp3")), "Menu must include <audio><source> MP3 track");
+        console.log("[PASS] Compact <audio> hover & docked webpage audio panel verified");
+        console.log("All OpenDM Media Hover Panel tests passed!");
+      }, 75);
+    }, 30);
   }, 20);
 }, 75);

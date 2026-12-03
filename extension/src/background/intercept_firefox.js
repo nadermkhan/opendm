@@ -104,6 +104,7 @@ export function initFirefoxInterception() {
 
       const contentType = getHeader(details.responseHeaders, "content-type");
       const contentDisposition = getHeader(details.responseHeaders, "content-disposition");
+      const contentRange = getHeader(details.responseHeaders, "content-range");
       const contentLength = Number(getHeader(details.responseHeaders, "content-length") || 0);
       const { isAttachment, filename } = parseContentDisposition(contentDisposition);
       const prior = getHeaderMeta(details.url) || {};
@@ -111,10 +112,12 @@ export function initFirefoxInterception() {
       // Do not hijack inline HTML5 media playback unless server sent Content-Disposition: attachment
       if (!isAttachment && classifyMediaResponse({
         url: details.url,
+        filename,
         statusCode: details.statusCode,
         method: prior.method || details.method || "GET",
         contentType,
         contentLength,
+        contentRange,
       })) {
         return {};
       }

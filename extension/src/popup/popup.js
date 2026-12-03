@@ -97,9 +97,16 @@ function renderMediaList(items, isYouTube) {
   }
 
   for (const item of items) {
-    const label = item.label || item.filename || `${(item.ext || "MP4").toUpperCase()} Stream`;
+    const isAudio = Boolean(item.isAudio || item.is_audio);
+    const defaultExt = isAudio ? "MP3" : "MP4";
+    const label =
+      item.label ||
+      item.filename ||
+      `${(item.ext || defaultExt).toUpperCase()} ${isAudio ? "Audio" : "Stream"}`;
     const sizeText = item.size_str || formatBytes(item.size);
-    const subtitle = [item.ext?.toUpperCase(), sizeText].filter(Boolean).join(" • ") || "Detected stream";
+    const subtitle =
+      [isAudio ? "Audio" : "", item.ext?.toUpperCase(), sizeText].filter(Boolean).join(" • ") ||
+      "Detected stream";
     list.appendChild(
       createMediaRow({
         title: label,
@@ -110,6 +117,8 @@ function renderMediaList(items, isYouTube) {
             type: "OPENDM_DOWNLOAD",
             url: item.video_url || item.url,
             audioUrl: item.audio_url || "",
+            userAgent: item.user_agent || "",
+            contentType: item.contentType || (isAudio ? `audio/${item.ext === "webm" ? "webm" : "mp4"}` : ""),
             filename: item.suggestedFilename || item.filename || "",
             pageUrl: currentState?.tabUrl || "",
             pageTitle: currentState?.pageTitle || "",
@@ -136,11 +145,22 @@ async function fetchYouTubeFormats() {
     });
     if (res?.status === "ok" && Array.isArray(res.options)) {
       const title = res.title || currentState.pageTitle || "video";
-      const mapped = res.options.map((opt) => ({
-        ...opt,
-        ext: opt.container || (opt.is_audio ? "m4a" : "mp4"),
-        suggestedFilename: `${title}.${opt.container || (opt.is_audio ? "m4a" : "mp4")}`,
-      }));
+      const isYtMusic = (currentState.hostname || "").toLowerCase() === "music.youtube.com";
+      const audioOpts = res.options.filter((o) => Boolean(o?.is_audio));
+      const videoOpts = res.options.filter((o) => !o?.is_audio);
+      const ordered = isYtMusic
+        ? [...audioOpts, ...videoOpts]
+        : videoOpts.length > 3 && audioOpts.length > 0
+          ? [...videoOpts.slice(0, 3), ...audioOpts, ...videoOpts.slice(3)]
+          : [...videoOpts, ...audioOpts];
+      const mapped = ordered.map((opt) => {
+        const ext = String(opt.container || (opt.is_audio ? "m4a" : "mp4")).toLowerCase();
+        return {
+          ...opt,
+          ext,
+          suggestedFilename: `${title}.${ext}`,
+        };
+      });
       renderMediaList(mapped, true);
     } else {
       showFeedback(res?.message || "Could not extract YouTube formats");
@@ -178,6 +198,9 @@ async function init() {
     el("media-card").classList.add("hidden");
   } else {
     renderMediaList(currentState.media, currentState.isYouTube);
+    if (currentState.isYouTube && currentState.videoId) {
+      void fetchYouTubeFormats();
+    }
   }
 
   el("chk-enabled").addEventListener("change", async (e) => {

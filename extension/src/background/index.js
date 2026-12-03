@@ -17,6 +17,7 @@ import {
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
   getHostname,
+  isHttpUrl,
   isYouTubePageUrl,
   isYouTubePlaylistUrl,
   isYouTubePurePlaylistUrl,
@@ -39,6 +40,7 @@ import {
   getSettings,
   getTabDisabledState,
   getTabMedia,
+  recordTabMedia,
   toggleSiteDisabled,
   updateBadge,
   updateSettings,
@@ -47,6 +49,7 @@ import {
 const MENU_IDS = Object.freeze({
   DOWNLOAD_LINK: "opendm_download_link",
   DOWNLOAD_MEDIA: "opendm_download_media",
+  DOWNLOAD_AUDIO: "opendm_download_audio",
   DOWNLOAD_SELECTED: "opendm_download_selected",
   DOWNLOAD_ALL: "opendm_download_all",
   DOWNLOAD_YT_PLAYLIST: "opendm_download_yt_playlist",
@@ -71,7 +74,12 @@ async function setupContextMenus() {
     {
       id: MENU_IDS.DOWNLOAD_MEDIA,
       title: getMsg("menu_download_video", "Download this video with OpenDM"),
-      contexts: ["video", "audio"],
+      contexts: ["video"],
+    },
+    {
+      id: MENU_IDS.DOWNLOAD_AUDIO,
+      title: getMsg("menu_download_audio", "Download this audio with OpenDM"),
+      contexts: ["audio"],
     },
     {
       id: MENU_IDS.DOWNLOAD_SELECTED,
@@ -147,6 +155,7 @@ async function handleExplicitDownload(opts) {
     referer: opts.referer || opts.pageUrl || "",
     cookies,
     userAgent: opts.userAgent || meta.userAgent || (typeof navigator !== "undefined" ? navigator.userAgent : ""),
+    contentType: opts.contentType || meta.contentType || "",
     isUserAction: true,
     noPrompt: Boolean(opts.noPrompt),
     addOnly: Boolean(opts.addOnly),
@@ -209,9 +218,10 @@ ext.contextMenus?.onClicked?.addListener((info, tab) => {
         pageUrl: info.pageUrl || tab?.url || "",
         pageTitle: tab?.title || "",
       });
-    } else if (info.menuItemId === MENU_IDS.DOWNLOAD_MEDIA && info.srcUrl) {
+    } else if ((info.menuItemId === MENU_IDS.DOWNLOAD_MEDIA || info.menuItemId === MENU_IDS.DOWNLOAD_AUDIO) && info.srcUrl) {
       await handleExplicitDownload({
         url: info.srcUrl,
+        contentType: info.menuItemId === MENU_IDS.DOWNLOAD_AUDIO ? "audio/mpeg" : "",
         pageUrl: info.pageUrl || tab?.url || "",
         pageTitle: tab?.title || "",
       });
@@ -313,7 +323,10 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
       case "OPENDM_UPDATE_SETTINGS": {
         const updated = await updateSettings(msg.patch || {});
         const tab = await getActiveTab();
-        if (tab?.id != null) await updateBadge(tab.id, tab.url || "");
+        if (tab?.id != null) {
+          await updateBadge(tab.id, tab.url || "");
+          await tabsSendMessage(tab.id, { type: "OPENDM_SETTINGS_UPDATED" });
+        }
         sendResponse({ status: "ok", settings: updated });
         break;
       }
@@ -322,8 +335,50 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
         const hostname = msg.hostname || getHostname(msg.url || "");
         const updated = await toggleSiteDisabled(hostname);
         const tab = await getActiveTab();
-        if (tab?.id != null) await updateBadge(tab.id, tab.url || "");
+        if (tab?.id != null) {
+          await updateBadge(tab.id, tab.url || "");
+          await tabsSendMessage(tab.id, { type: "OPENDM_SETTINGS_UPDATED" });
+        }
         sendResponse({ status: "ok", settings: updated, hostname });
+        break;
+      }
+
+      case "OPENDM_REPORT_DOM_MEDIA": {
+        const settings = await getSettings();
+        const tabId = sender?.tab?.id ?? -1;
+        const tabUrl = sender?.tab?.url || "";
+        const { disabled } = await getTabDisabledState(tabUrl);
+        if (!settings.enabled || !settings.captureMedia || disabled || tabId < 0 || isYouTubePageUrl(tabUrl)) {
+          sendResponse({ status: "ignored" });
+          break;
+        }
+        const incoming = Array.isArray(msg.items) ? msg.items : [];
+        let changed = false;
+        for (const rawItem of incoming.slice(0, 15)) {
+          const url = rawItem?.url || "";
+          if (!isHttpUrl(url) || url.includes("googlevideo.com")) continue;
+          const updated = await recordTabMedia(tabId, {
+            url,
+            ext: String(rawItem.ext || "mp3").toLowerCase(),
+            contentType: String(rawItem.contentType || "audio/mpeg").toLowerCase(),
+            size: Number(rawItem.size) || 0,
+            isPlaylist: Boolean(rawItem.isPlaylist),
+            isAudio: rawItem.isAudio !== false,
+            filename: String(rawItem.filename || ""),
+            pageTitle: sender?.tab?.title || "",
+            pageUrl: tabUrl,
+            referer: sender?.url || tabUrl,
+          });
+          if (updated) changed = true;
+        }
+        if (changed) {
+          const allMedia = await getTabMedia(tabId);
+          await tabsSendMessage(tabId, {
+            type: "OPENDM_MEDIA_UPDATE",
+            media: allMedia,
+          });
+        }
+        sendResponse({ status: "ok", updated: changed });
         break;
       }
 
@@ -352,6 +407,8 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
           const resp = await handleExplicitDownload({
             url: msg.url,
             audioUrl: msg.audioUrl || "",
+            userAgent: msg.userAgent || "",
+            contentType: msg.contentType || "",
             filename: msg.filename || "",
             pageUrl: msg.pageUrl || sender?.tab?.url || "",
             pageTitle: msg.pageTitle || sender?.tab?.title || "",

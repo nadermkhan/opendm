@@ -125,6 +125,7 @@ LRESULT CALLBACK YtWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     state->result.video_url = afmt.url;
                     state->result.user_agent = afmt.user_agent;
                     state->result.filename = sanitize_fname(state->info.title, ext_for_container(afmt.container, "m4a"));
+                    state->result.is_audio_only = true;
                     state->result.accepted = true;
                 }
                 state->done = true;

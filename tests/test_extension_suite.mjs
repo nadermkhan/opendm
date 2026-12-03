@@ -157,6 +157,63 @@ test("Download filtering and media classification handle edge cases cleanly", ()
   const hls = classifyMediaResponse({ url: "https://cdn.example.com/master.m3u8", contentType: "application/vnd.apple.mpegurl" });
   assert(hls && hls.isPlaylist && hls.ext === "m3u8");
   assert.equal(extractYouTubeVideoId("https://www.youtube.com/shorts/abcDEF12345"), "abcDEF12345");
+
+  // Audio classification: 206 Partial Content range probes, Content-Range total size, Content-Disposition, Ogg & audio HLS
+  const partialAudio = classifyMediaResponse({
+    url: "https://cdn.music.example.com/stream/track_99",
+    statusCode: 206,
+    contentType: "audio/mpeg",
+    contentLength: 32768,
+    contentRange: "bytes 0-32767/8450123",
+  });
+  assert(partialAudio && partialAudio.isAudio && partialAudio.ext === "mp3");
+  assert.equal(partialAudio.size, 8450123);
+
+  const unsizedRangeAudio = classifyMediaResponse({
+    url: "https://cdn.music.example.com/live_chunk",
+    statusCode: 206,
+    contentType: "audio/mp4",
+    contentLength: 16384,
+    contentRange: "bytes 0-16383/*",
+  });
+  assert(unsizedRangeAudio && unsizedRangeAudio.isAudio && unsizedRangeAudio.ext === "m4a");
+
+  const cdAudio = classifyMediaResponse({
+    url: "https://cdn.podcast.example.com/play?id=55",
+    filename: "episode-55.flac",
+    statusCode: 200,
+    contentType: "application/octet-stream",
+    contentLength: 24000000,
+  });
+  assert(cdAudio && cdAudio.isAudio && cdAudio.ext === "flac");
+
+  const oggAudio = classifyMediaResponse({
+    url: "https://cdn.example.com/audio_stream",
+    statusCode: 200,
+    contentType: "application/ogg",
+    contentLength: 120000,
+  });
+  assert(oggAudio && oggAudio.isAudio && oggAudio.ext === "ogg");
+
+  const audioHls = classifyMediaResponse({
+    url: "https://cdn.example.com/audio_playlist",
+    statusCode: 200,
+    contentType: "audio/mpegurl",
+    contentLength: 920,
+  });
+  assert(audioHls && audioHls.isPlaylist && audioHls.isAudio && audioHls.ext === "m3u8");
+
+  const shortVoice = classifyMediaResponse({
+    url: "https://dict.example.com/pronounce/hello.mp3",
+    statusCode: 200,
+    contentType: "audio/mpeg",
+    contentLength: 18432,
+  });
+  assert(shortVoice && shortVoice.isAudio);
+  assert.equal(
+    classifyMediaResponse({ url: "https://example.com/ui_beep.wav", statusCode: 200, contentType: "audio/wav", contentLength: 512 }),
+    null
+  );
 });
 
 test("Background state rehydrates tab media cleanly across MV3 worker restarts", async () => {

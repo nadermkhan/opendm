@@ -15,6 +15,7 @@ struct YoutubeFormatResult {
     std::string filename;
     std::string user_agent;
     bool is_muxed{false};
+    bool is_audio_only{false};
 };
 
 class Win32YoutubeFormatDialog {

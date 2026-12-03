@@ -504,7 +504,9 @@ std::string QueueManager::detect_category(const std::string& filename) {
     }
 
     if (ext == "mp3" || ext == "flac" || ext == "wav" || ext == "aac" ||
-        ext == "ogg" || ext == "m4a" || ext == "wma" || ext == "opus") {
+        ext == "ogg" || ext == "oga" || ext == "m4a" || ext == "m4b" ||
+        ext == "wma" || ext == "opus" || ext == "weba" || ext == "aiff" ||
+        ext == "aif" || ext == "mpa" || ext == "amr" || ext == "ape") {
         return "Music";
     }
 

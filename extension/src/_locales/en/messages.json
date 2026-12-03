@@ -14,6 +14,9 @@
   "menu_download_video": {
     "message": "Download this video with OpenDM"
   },
+  "menu_download_audio": {
+    "message": "Download this audio with OpenDM"
+  },
   "menu_download_yt_playlist": {
     "message": "Download YouTube playlist with OpenDM"
   },

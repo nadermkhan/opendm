@@ -17,7 +17,7 @@ export const DOWNLOADABLE_EXTENSIONS = new Set([
   "exe", "msi", "msix", "msu", "deb", "rpm", "appimage", "apk", "xapk", "ipa",
   "pdf", "epub", "mobi", "azw3", "djvu", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "csv",
   "mp4", "mkv", "webm", "mov", "avi", "flv", "f4v", "wmv", "m4v", "mpg", "mpeg", "3gp", "ts", "ogv",
-  "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "aiff",
+  "mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "oga", "opus", "weba", "wma", "aiff", "aif", "mpa", "amr", "ape",
   "bin", "torrent", "jar", "war", "whl", "vsix", "crx", "xpi",
 ]);
 
@@ -60,8 +60,12 @@ export const BINARY_DOWNLOAD_CONTENT_TYPES = new Set([
 
 export const MEDIA_PLAYLIST_EXTS = new Set(["m3u8", "mpd"]);
 export const MEDIA_SEGMENT_EXTS = new Set(["m4s", "ts", "cmfv", "cmfa"]);
+export const AUDIO_FILE_EXTS = new Set([
+  "mp3", "m4a", "m4b", "aac", "opus", "ogg", "oga", "wav", "flac", "weba", "wma", "aiff", "aif", "mpa", "amr", "ape",
+]);
 export const MEDIA_FILE_EXTS = new Set([
-  "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac",
+  "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "ogv", "3gp", "wmv", "mpg", "mpeg",
+  ...AUDIO_FILE_EXTS,
 ]);
 
 export function isHttpUrl(rawUrl) {
@@ -272,19 +276,61 @@ export function shouldInterceptDownload({
     return { intercept: true, reason: "downloadable_extension" };
   }
 
-  if (ct && (BINARY_DOWNLOAD_CONTENT_TYPES.has(ct) || ct.startsWith("video/") || ct.startsWith("audio/"))) {
+  if (
+    ct &&
+    (BINARY_DOWNLOAD_CONTENT_TYPES.has(ct) ||
+      ct.startsWith("video/") ||
+      ct.startsWith("audio/") ||
+      ct === "application/ogg")
+  ) {
     return { intercept: true, reason: "downloadable_content_type" };
   }
 
   return { intercept: false, reason: "not_downloadable_type" };
 }
 
+export function parseContentRangeTotal(headerVal) {
+  if (!headerVal || typeof headerVal !== "string") {
+    return { total: 0, isUnsizedRange: false };
+  }
+  const m = headerVal.match(/bytes\s+(?:\d+-\d+|\*)\/(\d+|\*)/i);
+  if (!m) {
+    return { total: 0, isUnsizedRange: false };
+  }
+  if (m[1] === "*") {
+    return { total: 0, isUnsizedRange: true };
+  }
+  const n = Number(m[1]);
+  return { total: Number.isFinite(n) && n > 0 ? n : 0, isUnsizedRange: false };
+}
+
+export function inferAudioExtension(contentType = "", url = "", filename = "") {
+  const ext = extractExtension(url, filename);
+  if (ext && (AUDIO_FILE_EXTS.has(ext) || MEDIA_PLAYLIST_EXTS.has(ext))) {
+    return ext;
+  }
+  const ct = normalizeContentType(contentType);
+  if (ct === "audio/mp4" || ct === "audio/x-m4a" || ct === "audio/m4a") return "m4a";
+  if (ct === "audio/aac" || ct === "audio/aacp") return "aac";
+  if (ct === "audio/ogg" || ct === "application/ogg") return "ogg";
+  if (ct === "audio/opus") return "opus";
+  if (ct === "audio/flac" || ct === "audio/x-flac") return "flac";
+  if (ct === "audio/wav" || ct === "audio/x-wav" || ct === "audio/wave" || ct === "audio/vnd.wave") return "wav";
+  if (ct === "audio/webm") return "weba";
+  if (ct === "audio/x-ms-wma") return "wma";
+  if (ct === "audio/aiff" || ct === "audio/x-aiff") return "aiff";
+  if (ct === "audio/mpegurl" || ct === "audio/x-mpegurl" || ct === "application/vnd.apple.mpegurl.audio") return "m3u8";
+  return "mp3";
+}
+
 export function classifyMediaResponse({
   url,
+  filename = "",
   statusCode = 200,
   method = "GET",
   contentType = "",
   contentLength = 0,
+  contentRange = "",
   tabUrl = "",
 }) {
   if (!isHttpUrl(url)) return null;
@@ -297,36 +343,62 @@ export function classifyMediaResponse({
   }
 
   const ct = normalizeContentType(contentType);
-  const ext = extractExtension(url);
+  const ext = extractExtension(url, filename);
   if (MEDIA_SEGMENT_EXTS.has(ext)) return null;
+
+  const isAudioPlaylistMime =
+    ct === "audio/mpegurl" ||
+    ct === "audio/x-mpegurl" ||
+    ct === "application/vnd.apple.mpegurl.audio";
 
   const isPlaylist =
     MEDIA_PLAYLIST_EXTS.has(ext) ||
+    isAudioPlaylistMime ||
     ct === "application/vnd.apple.mpegurl" ||
     ct === "application/x-mpegurl" ||
-    ct === "application/dash+xml";
+    ct === "application/dash+xml" ||
+    ct === "video/vnd.mpeg.dash.mpd";
 
-  const isAudioVideoMime = ct.startsWith("video/") || ct.startsWith("audio/");
+  const isAudioMime = (ct.startsWith("audio/") && !isAudioPlaylistMime) || ct === "application/ogg";
+  const isAudioVideoMime = ct.startsWith("video/") || isAudioMime;
   const isMediaExt = MEDIA_FILE_EXTS.has(ext);
 
   if (!isPlaylist && !isAudioVideoMime && !isMediaExt) {
     return null;
   }
 
-  // Skip tiny non-playlist probes (< 64 KB) when size is known
-  if (!isPlaylist && Number(contentLength) > 0 && Number(contentLength) < 65536) {
-    return null;
+  const isAudio = isAudioMime || isAudioPlaylistMime || AUDIO_FILE_EXTS.has(ext);
+  const { total: rangeTotal, isUnsizedRange } = parseContentRangeTotal(contentRange);
+  const effectiveSize = rangeTotal > 0 ? rangeTotal : Number(contentLength) || 0;
+
+  // Skip tiny non-playlist probes (< 64 KB for video, < 4 KB for audio) when full stream size is known
+  if (!isPlaylist) {
+    const sizeIsFullStream = rangeTotal > 0 || (statusCode !== 206 && !isUnsizedRange);
+    if (sizeIsFullStream && effectiveSize > 0) {
+      const minBytes = isAudio ? 4096 : 65536;
+      if (effectiveSize < minBytes) {
+        return null;
+      }
+    }
   }
 
-  const isAudio =
-    ct.startsWith("audio/") ||
-    ["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac"].includes(ext);
+  const resolvedExt =
+    ext ||
+    (isPlaylist
+      ? ct.includes("dash") || ct.includes("mpd")
+        ? "mpd"
+        : "m3u8"
+      : isAudio
+        ? inferAudioExtension(ct, url, filename)
+        : ct === "video/webm"
+          ? "webm"
+          : "mp4");
 
   return {
     url,
-    ext: ext || (isPlaylist ? (ct.includes("dash") ? "mpd" : "m3u8") : isAudio ? "mp3" : "mp4"),
+    ext: resolvedExt,
     contentType: ct,
-    size: Number(contentLength) || 0,
+    size: effectiveSize,
     isPlaylist,
     isAudio,
   };

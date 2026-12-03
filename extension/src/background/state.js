@@ -144,15 +144,32 @@ export async function recordTabMedia(tabId, item) {
     inner = new Map();
     tabMediaMap.set(tabId, inner);
   }
-  const existed = inner.has(item.url);
+  const prev = inner.get(item.url);
+  const existed = Boolean(prev);
   if (!existed && inner.size >= MAX_MEDIA_PER_TAB) {
     const oldestKey = inner.keys().next().value;
     if (oldestKey) inner.delete(oldestKey);
   }
-  inner.set(item.url, { ...item, discoveredAt: Date.now() });
+  const merged = prev
+    ? {
+        ...prev,
+        ...item,
+        size: Math.max(Number(prev.size) || 0, Number(item.size) || 0),
+        filename: item.filename || prev.filename || "",
+        contentType: item.contentType || prev.contentType || "",
+        isAudio: Boolean(prev.isAudio || item.isAudio),
+        discoveredAt: prev.discoveredAt || Date.now(),
+      }
+    : { ...item, discoveredAt: Date.now() };
+  inner.set(item.url, merged);
   await persistTabMedia();
   await updateBadge(tabId);
-  return !existed;
+  const metadataImproved =
+    prev &&
+    (merged.size !== prev.size ||
+      merged.filename !== prev.filename ||
+      merged.isAudio !== prev.isAudio);
+  return !existed || Boolean(metadataImproved);
 }
 
 export async function getTabMedia(tabId) {

@@ -4,7 +4,11 @@
  */
 
 import { ext, tabsSendMessage } from "../shared/ext_api.js";
-import { classifyMediaResponse, parseContentDisposition } from "../shared/filter_rules.js";
+import {
+  classifyMediaResponse,
+  parseContentDisposition,
+  parseContentRangeTotal,
+} from "../shared/filter_rules.js";
 import {
   clearTabMedia,
   ensureHydrated,
@@ -37,6 +41,14 @@ export function initMediaSniffer() {
   ext.webRequest.onBeforeRequest?.addListener(
     (details) => {
       if (!details?.url) return;
+      if (
+        details.type === "main_frame" &&
+        (details.frameId === 0 || details.frameId == null) &&
+        details.tabId != null &&
+        details.tabId >= 0
+      ) {
+        void clearTabMedia(details.tabId);
+      }
       recordHeaderMeta(details.url, {
         method: details.method || "GET",
         tabId: details.tabId,
@@ -65,7 +77,10 @@ export function initMediaSniffer() {
 
       const contentType = findHeader(details.responseHeaders, "content-type");
       const contentDisposition = findHeader(details.responseHeaders, "content-disposition");
+      const contentRange = findHeader(details.responseHeaders, "content-range");
       const contentLength = Number(findHeader(details.responseHeaders, "content-length") || 0);
+      const { total: rangeTotal } = parseContentRangeTotal(contentRange);
+      const effectiveLength = rangeTotal > 0 ? rangeTotal : contentLength;
       const { isAttachment, filename } = parseContentDisposition(contentDisposition);
       const prior = getHeaderMeta(details.url);
 
@@ -74,9 +89,10 @@ export function initMediaSniffer() {
         statusCode: details.statusCode || 200,
         contentType,
         contentDisposition,
+        contentRange,
         isAttachment,
         filename: filename || prior?.filename || "",
-        contentLength,
+        contentLength: effectiveLength,
         respHeaders: headersArrayToRaw(details.responseHeaders),
       });
 
@@ -99,10 +115,12 @@ export function initMediaSniffer() {
 
       const media = classifyMediaResponse({
         url: details.url,
+        filename: filename || prior?.filename || "",
         statusCode: details.statusCode,
         method: prior?.method || details.method || "GET",
         contentType,
         contentLength,
+        contentRange,
         tabUrl,
       });
       if (!media) return;
@@ -112,8 +130,8 @@ export function initMediaSniffer() {
       media.pageUrl = tabUrl;
       media.referer = prior?.referer || tabUrl;
 
-      const isNew = await recordTabMedia(details.tabId, media);
-      if (isNew) {
+      const shouldNotify = await recordTabMedia(details.tabId, media);
+      if (shouldNotify) {
         const items = await getTabMedia(details.tabId);
         await tabsSendMessage(details.tabId, {
           type: "OPENDM_MEDIA_UPDATE",
@@ -130,11 +148,17 @@ export function initMediaSniffer() {
   });
 
   ext.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
-    if (changeInfo.status === "loading" && changeInfo.url) {
-      void clearTabMedia(tabId);
-    }
     if (changeInfo.status === "complete" && tab?.url) {
-      void updateBadge(tabId, tab.url);
+      void (async () => {
+        await updateBadge(tabId, tab.url);
+        const items = await getTabMedia(tabId);
+        if (items.length > 0) {
+          await tabsSendMessage(tabId, {
+            type: "OPENDM_MEDIA_UPDATE",
+            media: items,
+          });
+        }
+      })();
     }
   });
 }

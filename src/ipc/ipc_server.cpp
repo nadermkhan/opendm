@@ -496,9 +496,61 @@ std::string clean_stream_query_parameters(const std::string& url) {
     return result;
 }
 
+bool is_audio_stream_hint(const std::string& content_type, const std::string& url) {
+    std::string ct = sys::ascii_tolower(content_type);
+    size_t sc = ct.find(';');
+    if (sc != std::string::npos) ct = ct.substr(0, sc);
+    while (!ct.empty() && (ct.back() == ' ' || ct.back() == '\t')) ct.pop_back();
+    if (ct.rfind("audio/", 0) == 0 || ct == "application/ogg") {
+        return true;
+    }
+    std::string low_url = sys::ascii_tolower(url);
+    return low_url.find("mime=audio%2f") != std::string::npos ||
+           low_url.find("mime=audio/") != std::string::npos;
+}
+
+std::string infer_media_default_ext(const std::string& content_type, const std::string& url) {
+    std::string ct = sys::ascii_tolower(content_type);
+    size_t sc = ct.find(';');
+    if (sc != std::string::npos) ct = ct.substr(0, sc);
+    while (!ct.empty() && (ct.back() == ' ' || ct.back() == '\t')) ct.pop_back();
+
+    std::string low_url = sys::ascii_tolower(url);
+    if (ct == "audio/mp4" || ct == "audio/x-m4a" || ct == "audio/m4a" ||
+        low_url.find("mime=audio%2fmp4") != std::string::npos ||
+        low_url.find("mime=audio/mp4") != std::string::npos) {
+        return "m4a";
+    }
+    if (ct == "audio/mpeg" || ct == "audio/mp3" ||
+        low_url.find("mime=audio%2fmpeg") != std::string::npos ||
+        low_url.find("mime=audio/mpeg") != std::string::npos) {
+        return "mp3";
+    }
+    if (ct == "audio/aac" || ct == "audio/aacp") return "aac";
+    if (ct == "audio/ogg" || ct == "application/ogg") return "ogg";
+    if (ct == "audio/opus") return "opus";
+    if (ct == "audio/flac" || ct == "audio/x-flac") return "flac";
+    if (ct == "audio/wav" || ct == "audio/x-wav" || ct == "audio/wave" || ct == "audio/vnd.wave") return "wav";
+    if (ct == "audio/webm" ||
+        low_url.find("mime=audio%2fwebm") != std::string::npos ||
+        low_url.find("mime=audio/webm") != std::string::npos) {
+        return "webm";
+    }
+    if (ct == "audio/x-ms-wma") return "wma";
+    if (ct == "audio/aiff" || ct == "audio/x-aiff") return "aiff";
+    if (ct.rfind("audio/", 0) == 0) return "mp3";
+    if (ct == "video/webm" || low_url.find("mime=video%2fwebm") != std::string::npos) return "webm";
+    return "mp4";
+}
+
 std::string sanitize_media_filename(const std::string& title, const std::string& default_ext) {
+    const std::string fallback_stem = (default_ext == "mp3" || default_ext == "m4a" || default_ext == "aac" ||
+                                       default_ext == "ogg" || default_ext == "opus" || default_ext == "flac" ||
+                                       default_ext == "wav" || default_ext == "weba")
+        ? "audio_download."
+        : "video_download.";
     if (title.empty()) {
-        return "video_download." + default_ext;
+        return fallback_stem + default_ext;
     }
     std::string clean;
     clean.reserve(title.length());
@@ -512,7 +564,7 @@ std::string sanitize_media_filename(const std::string& title, const std::string&
     while (!clean.empty() && (clean.front() == ' ' || clean.front() == '.')) clean.erase(0, 1);
     while (!clean.empty() && (clean.back() == ' ' || clean.back() == '.')) clean.pop_back();
     if (clean.empty()) {
-        return "video_download." + default_ext;
+        return fallback_stem + default_ext;
     }
     if (sys::is_reserved_dos_name(clean)) {
         clean = "_" + clean;
@@ -1182,7 +1234,7 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         if (!is_generic_stream) {
             filename = url_fn;
         } else if (!info.page_title.empty()) {
-            filename = sanitize_media_filename(info.page_title, "mp4");
+            filename = sanitize_media_filename(info.page_title, infer_media_default_ext(content_type, url));
         } else {
             filename = url_fn.empty() ? "download.bin" : url_fn;
         }
@@ -1236,17 +1288,26 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         }
     }
 
+    const bool audio_only_hint = audio_url.empty() && is_audio_stream_hint(content_type, url);
+
     if ((info.is_explicit_user_action || YouTubeEngine::is_youtube_url(url)) && !YouTubeEngine::is_playlist_url(url)) {
+        const std::string def_ext = infer_media_default_ext(content_type, url);
         if (!info.page_title.empty() && (filename.empty() || filename == "download.bin" || filename.rfind("videoplayback", 0) == 0)) {
-            filename = sanitize_media_filename(info.page_title, "mp4");
+            filename = sanitize_media_filename(info.page_title, def_ext);
         } else if (filename.find('.') == std::string::npos || filename == "download.bin") {
-            if (url.find("audio") != std::string::npos || url.find(".mp3") != std::string::npos || url.find(".m4a") != std::string::npos) {
-                filename = (filename == "download.bin" ? "audio_download.mp3" : (filename + ".mp3"));
+            if (audio_only_hint || url.find("audio") != std::string::npos || url.find(".mp3") != std::string::npos || url.find(".m4a") != std::string::npos) {
+                const std::string aud_ext = (def_ext != "mp4") ? def_ext : "mp3";
+                filename = (filename == "download.bin" ? ("audio_download." + aud_ext) : (filename + "." + aud_ext));
             } else {
-                filename = (filename == "download.bin" ? "video_download.mp4" : (filename + ".mp4"));
+                filename = (filename == "download.bin" ? ("video_download." + def_ext) : (filename + "." + def_ext));
             }
         }
         filename = DownloadSession::sanitize_filename(filename);
+    }
+
+    std::string detected_category = QueueManager::detect_category(filename);
+    if (audio_only_hint && (detected_category == "General" || detected_category == "Video")) {
+        detected_category = "Music";
     }
 
     if (gui_mode_ && !info.no_prompt && !info.add_only) {
@@ -1256,7 +1317,7 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         prompt_info.is_streaming_media = !audio_url.empty();
         prompt_info.filename = filename;
         prompt_info.destination_dir = info.dest_dir;
-        prompt_info.category = QueueManager::detect_category(filename);
+        prompt_info.category = detected_category;
         prompt_info.file_size = file_size;
         prompt_info.referer = referer;
         prompt_info.cookies = info.cookies;
@@ -1310,6 +1371,7 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
     std::string id = "dl_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter.fetch_add(1));
 
     auto session = std::make_shared<DownloadSession>(id, url, dest_file);
+    session->set_category(detected_category);
     if (!audio_url.empty()) {
         session->set_audio_stream_url(audio_url);
     }

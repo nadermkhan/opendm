@@ -1192,7 +1192,7 @@ void Win32MainWindow::prompt_download(const DownloadPromptInfo& info) {
                     target_info.audio_stream_url = yt_res.audio_url;
                     target_info.user_agent = yt_res.user_agent;
                     target_info.is_streaming_media = yt_res.is_muxed;
-                    target_info.category = "Video";
+                    target_info.category = yt_res.is_audio_only ? "Music" : "Video";
                     target_info.referer = "https://www.youtube.com/";
                 }
             }
