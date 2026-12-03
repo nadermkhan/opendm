@@ -72,18 +72,18 @@ jobs:
         shell: pwsh
         run: node extension/scripts/build.mjs
 
-      - name: Setup MSYS2 MinGW64
+      - name: Setup MSYS2 UCRT64
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-curl
-            mingw-w64-x86_64-zlib
-            mingw-w64-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-nlohmann-json
             zip
 
       - name: Configure and Build (Win32)
@@ -106,16 +106,16 @@ jobs:
           cp -r dist/extension/* "${STAGE_DIR}/extension/"
           cp dist/opendm_extension.xpi dist/opendm-extension-chromium.zip LICENSE NOTICE README.md "${STAGE_DIR}/"
 
-          # Bundle required MinGW64 runtime DLLs alongside opendm.exe
-          ldd build/opendm.exe | awk '/\/mingw64\/bin\// { print $3 }' | sort -u | while read -r dll; do
+          # Bundle required UCRT64 runtime DLLs alongside opendm.exe and opendm-native-host.exe
+          ldd build/opendm.exe build/opendm-native-host.exe | awk '/\/ucrt64\/bin\// { print $3 }' | sort -u | while read -r dll; do
             if [ -f "$dll" ]; then
               cp -n "$dll" "${STAGE_DIR}/"
             fi
           done
-          # Copy standard SSL CA bundle if available in MinGW64
-          if [ -f /mingw64/etc/ssl/certs/ca-bundle.crt ]; then
+          # Copy standard SSL CA bundle if available in UCRT64
+          if [ -f /ucrt64/etc/ssl/certs/ca-bundle.crt ]; then
             mkdir -p "${STAGE_DIR}/ssl/certs"
-            cp /mingw64/etc/ssl/certs/ca-bundle.crt "${STAGE_DIR}/ssl/certs/"
+            cp /ucrt64/etc/ssl/certs/ca-bundle.crt "${STAGE_DIR}/ssl/certs/"
           fi
 
           cd dist
