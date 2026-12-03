@@ -10,6 +10,7 @@
 [![Platform: Windows & Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey.svg?style=for-the-badge)](#quick-start)
 [![Tests: 100% Passing](https://img.shields.io/badge/Tests-7%2F7%20Passed-brightgreen.svg?style=for-the-badge)](tests/)
 [![Release Workflow](https://img.shields.io/github/actions/workflow/status/nadermkhan/opendm/release.yml?style=for-the-badge&label=Release)](.github/workflows/release.yml)
+[![Firefox Add-on](https://img.shields.io/badge/Firefox%20Add--on-Available-FF7139.svg?style=for-the-badge&logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/)
 [![Zero Telemetry](https://img.shields.io/badge/Telemetry-0%25%20(None)-success.svg?style=for-the-badge)](SECURITY.md)
 
 **A high-performance, native C++20 recreation of Internet Download Manager (IDM) for Windows (Win32 API) and Linux (GTK4).**  
@@ -163,14 +164,17 @@ This installs:
 
 ## Browser Integration
 
+The OpenDM WebExtension is officially published on **Firefox Add-ons**:  
+👉 **[Install OpenDM Integration Module for Firefox](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/)**
+
 1. **Linux**: Run `./install_desktop.sh` (or `./install_native_host.sh`) to register the Native Messaging manifests for Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Firefox, and LibreWolf.  
    **Windows**: Launch `opendm.exe` once (auto-registers under `HKCU`), click **Options -> Register Browser Extension Host**, or run `opendm.exe --register-native-host` / `scripts/install_native_host.ps1`.
-2. Build the cross-browser WebExtension packages:
+2. **Firefox**: Install directly from [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/) (recommended), or build locally and load [`dist/extension/firefox/manifest.json`](dist/extension/firefox/manifest.json) via `about:debugging#/runtime/this-firefox`.
+3. **Chromium (Chrome / Brave / Edge / Vivaldi / Opera)**: Build the WebExtension packages locally:
    ```bash
    node extension/scripts/build.mjs
    ```
-3. In Chromium browsers (Chrome / Brave / Edge / Vivaldi / Opera), navigate to `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, and select [`dist/extension/chromium/`](dist/extension/chromium/) (pinned ID: `ekehfpkieofbbgakjbmefknbbabjpoog`).
-4. In Firefox, install `dist/opendm_extension.xpi` or load [`dist/extension/firefox/manifest.json`](dist/extension/firefox/manifest.json) via `about:debugging#/runtime/this-firefox`.
+   Then navigate to `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, and select [`dist/extension/chromium/`](dist/extension/chromium/) (pinned ID: `ekehfpkieofbbgakjbmefknbbabjpoog`).
 
 ---
 

@@ -53,6 +53,68 @@ jobs:
             dist/opendm-extension-chromium.zip
             dist/opendm-extension-chromium-store.zip
 
+  publish-firefox-amo:
+    name: Publish Firefox Add-on (AMO)
+    needs: [build-extension]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build Extension Packages
+        run: node extension/scripts/build.mjs
+
+      - name: Check AMO Credentials and Version
+        id: amo_check
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::notice::Skipping AMO publish: AMO_JWT_ISSUER / AMO_JWT_SECRET repository secrets are not configured."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LOCAL_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('dist/extension/firefox/manifest.json', 'utf8')).version)")
+          AMO_VER=$(curl -fsSL "https://addons.mozilla.org/api/v5/addons/addon/extension@opendm.org/" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log(d.current_version?.version || '')") || true
+
+          echo "Local Firefox manifest version: $LOCAL_VER"
+          echo "Published AMO version: ${AMO_VER:-unknown}"
+
+          if [ -n "$AMO_VER" ] && [ "$LOCAL_VER" = "$AMO_VER" ]; then
+            echo "::notice::Skipping AMO publish: version $LOCAL_VER is already published on addons.mozilla.org. Bump extension/targets/manifest.base.json to publish an update."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Submit Listed Update to AMO
+        if: steps.amo_check.outputs.should_publish == 'true'
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          npx --yes web-ext sign \
+            --source-dir dist/extension/firefox \
+            --artifacts-dir dist/amo-signed \
+            --channel listed \
+            --approval-timeout 900000
+
+      - name: Upload Signed AMO Artifact
+        if: steps.amo_check.outputs.should_publish == 'true' && hashFiles('dist/amo-signed/*.xpi') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefox-amo-signed
+          path: dist/amo-signed/*.xpi
+
   build-windows:
     name: Build Windows (Win32 x64)
     runs-on: windows-latest
