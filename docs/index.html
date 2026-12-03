@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenDM — Free Open-Source High-Speed Download Manager for Windows &amp; Linux</title>
-  <meta name="description" content="OpenDM is a fast, native C++20 open-source download manager for Windows (Win32) and Linux (GTK4) featuring 32-part dynamic segmentation, YouTube 4K &amp; audio extraction, browser integration for Firefox and Chromium, and zero telemetry.">
+  <title>OpenDM — Native C++20 Download Manager for Windows &amp; Linux</title>
+  <meta name="description" content="OpenDM is a native C++20 download manager for Windows (Win32) and Linux (GTK4) with 32-connection dynamic segmentation, YouTube 4K and audio extraction, remote ZIP inspection, and Firefox and Chromium browser integration.">
   <meta name="keywords" content="OpenDM, open source download manager, IDM alternative, Linux download manager, Windows download accelerator, YouTube downloader, Firefox download extension, multipart download manager, GTK4, Win32">
   <meta name="author" content="Nader Mahbub Khan">
   <meta name="robots" content="index, follow, max-image-preview:large">
-  <meta name="theme-color" content="#020617">
+  <meta name="theme-color" content="#F7F6F2">
   <link rel="canonical" href="https://nadermkhan.github.io/opendm/">
 
   <!-- Icons -->
@@ -19,22 +19,22 @@
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="OpenDM">
-  <meta property="og:title" content="OpenDM — Open-Source High-Speed Download Accelerator">
-  <meta property="og:description" content="Native C++20 download manager for Windows and Linux with 32-thread dynamic segmentation, YouTube 4K &amp; audio extraction, remote ZIP preview, and official Firefox &amp; Chromium integration.">
+  <meta property="og:title" content="OpenDM — Native C++20 Download Manager for Windows &amp; Linux">
+  <meta property="og:description" content="Dynamic 32-thread HTTP/HTTPS segmentation, native Win32 and GTK4 UIs, YouTube 4K and audio extraction, and an official Firefox Add-on. GPL-3.0, zero telemetry.">
   <meta property="og:url" content="https://nadermkhan.github.io/opendm/">
   <meta property="og:image" content="https://nadermkhan.github.io/opendm/screenshots/win32_main_window.png">
-  <meta property="og:image:alt" content="OpenDM Windows main interface showing active multipart downloads">
+  <meta property="og:image:alt" content="OpenDM Windows Win32 main interface">
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="OpenDM — Free Open-Source Download Manager (Windows &amp; Linux)">
-  <meta name="twitter:description" content="32-thread dynamic segmentation, YouTube 4K/Audio extraction, native C++ MP4 muxing, and official Firefox Add-on. GPL-3.0, zero telemetry.">
+  <meta name="twitter:title" content="OpenDM — Native C++20 Download Manager (Windows &amp; Linux)">
+  <meta name="twitter:description" content="32-thread dynamic segmentation, pure C++ MP4 muxing, remote ZIP preview, and Firefox Add-on integration. GPL-3.0.">
   <meta name="twitter:image" content="https://nadermkhan.github.io/opendm/screenshots/win32_main_window.png">
 
-  <!-- Typography: Developer Mono (IBM Plex Sans + JetBrains Mono) -->
+  <!-- Swiss Functional Typography: IBM Plex Sans + IBM Plex Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="styles.css">
 
@@ -47,7 +47,7 @@
         "@type": "SoftwareApplication",
         "name": "OpenDM",
         "alternateName": "Open Download Manager",
-        "description": "High-speed, native C++20 cross-platform download accelerator for Windows (Win32) and Linux (GTK4) featuring dynamic multipart segmentation, YouTube 4K & audio extraction, native ISOBMFF muxing, remote ZIP preview, and browser integration.",
+        "description": "Native C++20 cross-platform download accelerator for Windows (Win32) and Linux (GTK4) featuring dynamic 32-connection segmentation, YouTube 4K & audio extraction, native ISOBMFF muxing, remote ZIP preview, and browser integration.",
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "Windows 10, Windows 11, Linux",
         "softwareVersion": "1.0.0",
@@ -79,7 +79,7 @@
             "name": "What platforms does OpenDM support?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "OpenDM runs natively on Windows 10/11 (built on the Win32 API) and Linux (built on GTK4), with browser integration for Firefox, Chrome, Brave, Edge, Vivaldi, and Opera."
+              "text": "OpenDM runs natively on Windows 10/11 (Win32 API) and Linux (GTK4), with browser integration for Firefox, Chrome, Brave, Edge, Vivaldi, and Opera."
             }
           },
           {
@@ -87,7 +87,7 @@
             "name": "How does OpenDM accelerate downloads?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "OpenDM splits HTTP/HTTPS downloads dynamically mid-flight into up to 32 concurrent connections using a 204 KB minimum split threshold and assembles completed parts cleanly without connection teardown."
+              "text": "OpenDM splits HTTP/HTTPS downloads dynamically mid-flight across up to 32 concurrent connections down to a 204 KB remaining-byte threshold without tearing down active sockets."
             }
           },
           {
@@ -95,7 +95,7 @@
             "name": "Where can I install the OpenDM browser extension?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The OpenDM Integration Module is officially published on Firefox Add-ons (AMO), and unpacked/ZIP builds for Chrome, Brave, Edge, Vivaldi, and Opera are included with every GitHub Release."
+              "text": "The OpenDM Integration Module is published on Firefox Add-ons (AMO), and unpacked/ZIP builds for Chromium browsers are included in every GitHub Release."
             }
           },
           {
@@ -113,346 +113,304 @@
   </script>
 </head>
 <body>
-  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <a class="skip-link" href="#main-content">Skip to content</a>
 
-  <header class="site-header">
-    <div class="container nav-row">
-      <a class="brand" href="#top" aria-label="OpenDM Home">
-        <img src="assets/opendm.svg" alt="" width="30" height="30" aria-hidden="true">
-        <span class="brand-name">OpenDM</span>
-        <span class="brand-tag">C++20</span>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="wordmark" href="#top">
+        <img src="assets/opendm.svg" alt="" width="24" height="24" aria-hidden="true">
+        <span>OpenDM</span>
+        <span class="version-tag">GPL-3.0</span>
       </a>
-      <nav class="nav-links" aria-label="Primary Navigation">
-        <a href="#architecture">Architecture</a>
-        <a href="#screenshots">Screenshots</a>
-        <a href="#download">Download</a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#engine">Engine</a>
+        <a href="#interfaces">Interfaces</a>
+        <a href="#install">Install</a>
         <a href="#browser">Extension</a>
-        <a href="#faq">FAQ</a>
-        <a class="nav-cta" href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.18-.01-2.14-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18.92-.26 1.91-.39 2.9-.39.98 0 1.97.13 2.9.39 2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.66.79.55C20.21 21.39 23.5 17.08 23.5 12 23.5 5.65 18.35.5 12 .5Z"/>
-          </svg>
-          <span>GitHub</span>
-        </a>
+        <a href="#faq">Questions</a>
+        <a class="nav-repo" href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
 
   <main id="main-content">
     <section id="top" class="hero">
-      <div class="hero-grid-bg" aria-hidden="true"></div>
-      <div class="container hero-layout">
+      <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="badge-strip">
-            <span class="mono-badge">GPL-3.0 OPEN SOURCE</span>
-            <span class="mono-badge badge-green">ZERO TELEMETRY</span>
-            <span class="mono-badge">WIN32 + GTK4</span>
-          </div>
-
-          <h1>Native C++20 Speed for Every Download.</h1>
-          <p class="hero-lead">
-            OpenDM combines dynamic 32-connection workload carving, native Win32 &amp; GTK4 UIs,
-            YouTube 4K &amp; audio extraction, remote ZIP inspection, and direct Firefox &amp; Chromium integration — with zero Electron bloat.
+          <p class="kicker">WINDOWS WIN32 &amp; LINUX GTK4 / C++20</p>
+          <h1>Fast native downloads without the bloat.</h1>
+          <p class="lead">
+            OpenDM is an independent C++20 download manager built directly on Win32 Common Controls and GTK4.
+            It splits files dynamically across up to 32 sockets, muxes adaptive YouTube video and audio in memory,
+            and ships an official Firefox Add-on with zero telemetry.
           </p>
 
-          <div class="cta-row">
+          <div class="actions">
             <a id="cta-primary" class="btn btn-primary" href="https://github.com/nadermkhan/opendm/releases/latest" target="_blank" rel="noopener">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="7 10 12 15 17 10"/>
-                <line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
-              <span>Download Latest Release</span>
+              Download Release
             </a>
-            <a class="btn btn-firefox" href="https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/" target="_blank" rel="noopener">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10"/>
-                <path d="M12 6v6l4 2"/>
-              </svg>
-              <span>Get Firefox Add-on</span>
+            <a class="btn btn-amo" href="https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/" target="_blank" rel="noopener">
+              Firefox Add-on
             </a>
-            <a class="btn btn-secondary" href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">
-              <span>Source Code</span>
+            <a class="btn btn-outline" href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">
+              Read Source
             </a>
           </div>
 
-          <p id="release-meta" class="release-meta">
-            Available for Windows 10/11 (x64 Portable) &amp; Linux (amd64 .deb / .tar.gz)
-          </p>
-
-          <div class="segment-preview" aria-label="Dynamic segmentation architecture summary">
-            <div class="segment-header">
-              <span class="mono-label">DYNAMIC WORKLOAD CARVING</span>
-              <span class="mono-status">32 MAX THREADS • 204 KB THRESHOLD</span>
-            </div>
-            <div class="segment-bars" aria-hidden="true">
-              <span class="seg seg-1"></span>
-              <span class="seg seg-2"></span>
-              <span class="seg seg-3"></span>
-              <span class="seg seg-4"></span>
-              <span class="seg seg-5"></span>
-              <span class="seg seg-6"></span>
-            </div>
+          <div id="release-status" class="release-status is-loading" aria-live="polite">
+            <span class="status-skeleton" aria-hidden="true"></span>
+            <span class="status-text">Checking latest GitHub release...</span>
           </div>
         </div>
 
-        <div class="hero-stage">
-          <figure class="app-window">
-            <div class="window-chrome" aria-hidden="true">
-              <span class="dot dot-r"></span>
-              <span class="dot dot-y"></span>
-              <span class="dot dot-g"></span>
-              <span class="window-title">opendm.exe — Win32 Native</span>
-            </div>
-            <img src="screenshots/win32_main_window.png" alt="OpenDM Windows Win32 main interface showing active multipart downloads and category tree" width="1024" height="640" loading="eager">
-          </figure>
+        <figure class="hero-shot">
+          <div class="shot-bar">
+            <span>opendm.exe</span>
+            <span>Win32 / Per-Monitor V2 DPI</span>
+          </div>
+          <img src="screenshots/win32_main_window.png" alt="OpenDM Windows Win32 main download list and category tree" width="1024" height="640" loading="eager">
+          <figcaption>Native Win32 list view, category tree, and toolbar rendered via GDI+.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="spec-strip" aria-label="Measured architecture constants">
+      <div class="container spec-row">
+        <div class="spec-cell">
+          <span class="spec-num">32</span>
+          <span class="spec-label">Max concurrent connections per file</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-num">204 KB</span>
+          <span class="spec-label">Dynamic mid-flight split threshold</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-num">0 MB</span>
+          <span class="spec-label">Chromium/Electron runtime overhead</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-num">0</span>
+          <span class="spec-label">Analytics endpoints or telemetry pings</span>
         </div>
       </div>
     </section>
 
-    <section class="metrics-band" aria-label="Engineering specifications">
-      <div class="container metrics-grid">
-        <div class="metric-item">
-          <span class="metric-val">32×</span>
-          <span class="metric-desc">Dynamic Mid-Flight Segmentation</span>
-        </div>
-        <div class="metric-item">
-          <span class="metric-val">4K + Audio</span>
-          <span class="metric-desc">Pure C++ ISOBMFF MP4 Remuxer</span>
-        </div>
-        <div class="metric-item">
-          <span class="metric-val">Win32 / GTK4</span>
-          <span class="metric-desc">Native OS Toolkits, Zero Electron</span>
-        </div>
-        <div class="metric-item">
-          <span class="metric-val">0%</span>
-          <span class="metric-desc">Telemetry, Tracking, or Ads</span>
-        </div>
-      </div>
-    </section>
-
-    <section id="architecture" class="section">
+    <section id="engine" class="section">
       <div class="container">
-        <div class="section-head">
-          <span class="section-eyebrow">ENGINEERED IN C++20</span>
-          <h2>Bento Architecture Built for Raw Throughput</h2>
-          <p>Every subsystem is written natively using libcurl, zlib, Win32 Common Controls, and GTK4.</p>
+        <div class="section-intro">
+          <p class="kicker">01 / ARCHITECTURE</p>
+          <h2>Built like a desktop utility, not a web wrapper.</h2>
+          <p>Compiled against <code>libcurl</code> and <code>zlib</code> with native Windows Named Pipes and Linux Unix Domain Sockets.</p>
         </div>
 
-        <div class="bento-grid">
-          <article class="bento-card bento-wide">
-            <div class="card-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-              </svg>
+        <div class="ledger">
+          <article class="ledger-row">
+            <span class="ledger-id">01</span>
+            <div class="ledger-title">
+              <h3>Dynamic Workload Carving</h3>
+              <span class="ledger-file">core/chunk_manager.cpp</span>
             </div>
-            <h3>Dynamic Multipart Segmentation</h3>
-            <p>Instead of static equal slices that leave fast connections idle at the end, OpenDM dynamically splits the largest remaining chunk mid-flight across up to 32 threads down to a 204 KB threshold without tearing down active sockets.</p>
+            <p class="ledger-body">
+              Instead of fixed static ranges that stall when one server socket slows down, OpenDM checks active chunks and carves the largest remaining byte span in half down to a 204,800-byte floor without dropping healthy connections.
+            </p>
           </article>
 
-          <article class="bento-card">
-            <div class="card-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="23 7 16 12 23 17 23 7"/>
-                <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
-              </svg>
+          <article class="ledger-row">
+            <span class="ledger-id">02</span>
+            <div class="ledger-title">
+              <h3>Pure C++ MP4 Muxer &amp; fMP4</h3>
+              <span class="ledger-file">core/media_muxer.cpp</span>
             </div>
-            <h3>YouTube 4K, Playlists &amp; Audio</h3>
-            <p>Extracts adaptive 4K/60fps video, full playlists, and audio-only M4A/WebM streams natively without external Python/yt-dlp scripts.</p>
+            <p class="ledger-body">
+              Adaptive 1080p/4K video and audio streams are remuxed into fast-start <code>[ftyp][moov][mdat]</code> MP4 containers directly in C++, with optional FFmpeg fallback when WebM/VP9/Opus tracks are selected.
+            </p>
           </article>
 
-          <article class="bento-card">
-            <div class="card-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M9 18V5l12-2v13"/>
-                <circle cx="6" cy="18" r="3"/>
-                <circle cx="18" cy="16" r="3"/>
-              </svg>
+          <article class="ledger-row">
+            <span class="ledger-id">03</span>
+            <div class="ledger-title">
+              <h3>YouTube 4K, Audio &amp; Playlists</h3>
+              <span class="ledger-file">core/youtube_engine.cpp</span>
             </div>
-            <h3>Webpage Audio &amp; Video Panel</h3>
-            <p>Detects HTML5 video, compact audio bars, HLS/DASH streams, and YouTube Music tracks right on the page for one-click capture.</p>
+            <p class="ledger-body">
+              Resolves playable video, audio-only M4A/WebM formats, and full playlists natively without external Python helpers, then hands exact headers and dual-stream URLs to the download queue.
+            </p>
           </article>
 
-          <article class="bento-card">
-            <div class="card-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
-                <line x1="8" y1="21" x2="16" y2="21"/>
-                <line x1="12" y1="17" x2="12" y2="21"/>
-              </svg>
+          <article class="ledger-row">
+            <span class="ledger-id">04</span>
+            <div class="ledger-title">
+              <h3>Webpage Video &amp; Audio Capture</h3>
+              <span class="ledger-file">extension/src/content/media_panel.js</span>
             </div>
-            <h3>Native ISOBMFF Muxer</h3>
-            <p>Muxes separate adaptive video and audio streams into fast-start <code>[ftyp][moov][mdat]</code> MP4 containers in pure C++ (with FFmpeg fallback for WebM).</p>
+            <p class="ledger-body">
+              Captures HTTP 206 partial audio probes, HTML5 video and compact audio bars, HLS/DASH playlists, and YouTube Music tracks inside a Shadow DOM panel without touching page DOM styles.
+            </p>
           </article>
 
-          <article class="bento-card">
-            <div class="card-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 8v13H3V8"/>
-                <path d="M1 3h22v5H1z"/>
-                <path d="M10 12h4"/>
-              </svg>
+          <article class="ledger-row">
+            <span class="ledger-id">05</span>
+            <div class="ledger-title">
+              <h3>Remote ZIP Central Directory</h3>
+              <span class="ledger-file">core/zip_previewer.cpp</span>
             </div>
-            <h3>Remote ZIP Inspection</h3>
-            <p>Reads remote archive Central Directories via HTTP Range requests so you can preview and extract individual files without downloading the entire archive.</p>
+            <p class="ledger-body">
+              Fetches only the trailing 64 KB EOCD record and Central Directory over HTTP Range requests so you can list and extract individual files from remote ZIP archives without downloading the whole archive.
+            </p>
           </article>
 
-          <article class="bento-card bento-wide">
-            <div class="card-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="4 17 10 11 4 5"/>
-                <line x1="12" y1="19" x2="20" y2="19"/>
-              </svg>
+          <article class="ledger-row">
+            <span class="ledger-id">06</span>
+            <div class="ledger-title">
+              <h3>Queues, Site Grabber &amp; CLI</h3>
+              <span class="ledger-file">core/site_grabber.cpp</span>
             </div>
-            <h3>CLI Automation, Site Grabber &amp; Token-Bucket Speed Limiter</h3>
-            <p>Schedule download queues, spider websites by depth/domain filters, import IDM <code>.ef2</code> batch lists, throttle bandwidth globally or per transfer, and drive headless downloads from scripts.</p>
+            <p class="ledger-body">
+              Run headless downloads via <code>opendm -d URL -c 16</code>, crawl websites by depth and MIME filter, import IDM <code>.ef2</code> batches, and enforce token-bucket bandwidth limits across active queues.
+            </p>
           </article>
         </div>
       </div>
     </section>
 
-    <section id="screenshots" class="section section-surface">
+    <section id="interfaces" class="section section-paper">
       <div class="container">
-        <div class="section-head">
-          <span class="section-eyebrow">CROSS-PLATFORM UI</span>
-          <h2>Authentic Native Desktop Experience</h2>
-          <p>Per-Monitor V2 High-DPI Win32 interface on Windows and native GTK4 interface on Linux.</p>
+        <div class="section-intro">
+          <p class="kicker">02 / INTERFACES</p>
+          <h2>Win32 on Windows. GTK4 on Linux.</h2>
+          <p>Click any screenshot to inspect it full-size, or switch platforms below.</p>
         </div>
 
-        <div class="tab-bar" role="tablist" aria-label="Platform Screenshots">
-          <button id="tab-win32" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="gallery-win32" data-platform="win32">Windows (Win32)</button>
-          <button id="tab-linux" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="gallery-linux" data-platform="linux">Linux (GTK4)</button>
+        <div class="tabs" role="tablist" aria-label="Platform interfaces">
+          <button id="tab-win32" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-win32" data-platform="win32">Windows (Win32)</button>
+          <button id="tab-linux" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-linux" data-platform="linux">Linux (GTK4)</button>
         </div>
 
-        <div id="gallery-win32" class="gallery-grid" role="tabpanel" aria-labelledby="tab-win32">
-          <figure class="gallery-card">
-            <button type="button" class="img-zoom-btn" data-src="screenshots/win32_main_window.png" data-caption="Windows Main Window &amp; Category Tree" aria-label="Enlarge Windows Main Window screenshot">
+        <div id="panel-win32" class="shot-grid" role="tabpanel" aria-labelledby="tab-win32">
+          <figure class="shot-card">
+            <button type="button" class="zoom-trigger" data-src="screenshots/win32_main_window.png" data-caption="Windows: Main Window &amp; Category Tree" aria-label="Zoom Windows Main Window">
               <img src="screenshots/win32_main_window.png" alt="OpenDM Windows main download manager window" loading="lazy">
             </button>
-            <figcaption>Main Window &amp; Category Tree</figcaption>
+            <figcaption><span>01</span> Main Window &amp; Category Tree</figcaption>
           </figure>
-          <figure class="gallery-card">
-            <button type="button" class="img-zoom-btn" data-src="screenshots/win32_download_progress.png" data-caption="Windows Multipart Progress &amp; Speed Visualizer" aria-label="Enlarge Windows Multipart Progress screenshot">
+          <figure class="shot-card">
+            <button type="button" class="zoom-trigger" data-src="screenshots/win32_download_progress.png" data-caption="Windows: Multipart Connection Visualizer" aria-label="Zoom Windows Progress Dialog">
               <img src="screenshots/win32_download_progress.png" alt="OpenDM Windows multipart download progress visualizer" loading="lazy">
             </button>
-            <figcaption>Multipart Progress &amp; Speed Visualizer</figcaption>
+            <figcaption><span>02</span> Multipart Connection Visualizer</figcaption>
           </figure>
-          <figure class="gallery-card">
-            <button type="button" class="img-zoom-btn" data-src="screenshots/win32_youtube_options.png" data-caption="Windows YouTube 4K &amp; Audio Selector" aria-label="Enlarge Windows YouTube Options screenshot">
+          <figure class="shot-card">
+            <button type="button" class="zoom-trigger" data-src="screenshots/win32_youtube_options.png" data-caption="Windows: YouTube 4K &amp; Audio Stream Selector" aria-label="Zoom Windows YouTube Selector">
               <img src="screenshots/win32_youtube_options.png" alt="OpenDM Windows YouTube quality and audio selector dialog" loading="lazy">
             </button>
-            <figcaption>YouTube 4K &amp; Audio Selector</figcaption>
+            <figcaption><span>03</span> YouTube 4K &amp; Audio Selector</figcaption>
           </figure>
-          <figure class="gallery-card">
-            <button type="button" class="img-zoom-btn" data-src="screenshots/win32_download_file_info.png" data-caption="Windows Pre-Download File Info Prompt" aria-label="Enlarge Windows File Info Prompt screenshot">
+          <figure class="shot-card">
+            <button type="button" class="zoom-trigger" data-src="screenshots/win32_download_file_info.png" data-caption="Windows: Pre-Download File Info Dialog" aria-label="Zoom Windows File Info Dialog">
               <img src="screenshots/win32_download_file_info.png" alt="OpenDM Windows pre-download file information dialog" loading="lazy">
             </button>
-            <figcaption>Pre-Download File Info Prompt</figcaption>
+            <figcaption><span>04</span> Pre-Download File Info Prompt</figcaption>
           </figure>
         </div>
 
-        <div id="gallery-linux" class="gallery-grid hidden" role="tabpanel" aria-labelledby="tab-linux">
-          <figure class="gallery-card">
-            <button type="button" class="img-zoom-btn" data-src="screenshots/main_window.png" data-caption="Linux GTK4 Main Interface" aria-label="Enlarge Linux GTK4 Main Interface screenshot">
+        <div id="panel-linux" class="shot-grid hidden" role="tabpanel" aria-labelledby="tab-linux">
+          <figure class="shot-card">
+            <button type="button" class="zoom-trigger" data-src="screenshots/main_window.png" data-caption="Linux: GTK4 Main Window" aria-label="Zoom Linux Main Window">
               <img src="screenshots/main_window.png" alt="OpenDM Linux GTK4 main window" loading="lazy">
             </button>
-            <figcaption>Linux GTK4 Main Interface</figcaption>
+            <figcaption><span>01</span> Linux GTK4 Main Interface</figcaption>
           </figure>
-          <figure class="gallery-card">
-            <button type="button" class="img-zoom-btn" data-src="screenshots/download_progress.png" data-caption="Linux GTK4 Progress &amp; Connection Map" aria-label="Enlarge Linux GTK4 Progress screenshot">
+          <figure class="shot-card">
+            <button type="button" class="zoom-trigger" data-src="screenshots/download_progress.png" data-caption="Linux: GTK4 Progress &amp; Speed Map" aria-label="Zoom Linux Progress Window">
               <img src="screenshots/download_progress.png" alt="OpenDM Linux GTK4 download progress window" loading="lazy">
             </button>
-            <figcaption>GTK4 Progress &amp; Connection Map</figcaption>
+            <figcaption><span>02</span> GTK4 Progress &amp; Connection Map</figcaption>
           </figure>
-          <figure class="gallery-card">
-            <button type="button" class="img-zoom-btn" data-src="screenshots/download_file_info.png" data-caption="Linux GTK4 Pre-Download File Info Dialog" aria-label="Enlarge Linux File Info screenshot">
+          <figure class="shot-card">
+            <button type="button" class="zoom-trigger" data-src="screenshots/download_file_info.png" data-caption="Linux: Pre-Download File Info Dialog" aria-label="Zoom Linux File Info Dialog">
               <img src="screenshots/download_file_info.png" alt="OpenDM Linux GTK4 download file info dialog" loading="lazy">
             </button>
-            <figcaption>Pre-Download File Info Dialog</figcaption>
+            <figcaption><span>03</span> Pre-Download File Info Dialog</figcaption>
           </figure>
-          <figure class="gallery-card">
-            <button type="button" class="img-zoom-btn" data-src="screenshots/download_queue.png" data-caption="Linux GTK4 Download Queue &amp; Scheduler" aria-label="Enlarge Linux Queue screenshot">
+          <figure class="shot-card">
+            <button type="button" class="zoom-trigger" data-src="screenshots/download_queue.png" data-caption="Linux: Download Queue &amp; Scheduler" aria-label="Zoom Linux Queue Manager">
               <img src="screenshots/download_queue.png" alt="OpenDM Linux GTK4 download queue manager" loading="lazy">
             </button>
-            <figcaption>Download Queue &amp; Scheduler</figcaption>
+            <figcaption><span>04</span> Download Queue &amp; Scheduler</figcaption>
           </figure>
         </div>
       </div>
     </section>
 
-    <section id="download" class="section">
+    <section id="install" class="section">
       <div class="container">
-        <div class="section-head">
-          <span class="section-eyebrow">INSTALL</span>
-          <h2>Download OpenDM</h2>
-          <p>Prebuilt desktop binaries and browser extensions are published automatically via GitHub Releases.</p>
+        <div class="section-intro">
+          <p class="kicker">03 / INSTALL</p>
+          <h2>Prebuilt Releases &amp; Source Builds</h2>
+          <p>Every push to <code>main</code> builds Windows x64, Debian <code>.deb</code>, Linux tarball, and browser packages via GitHub Actions.</p>
         </div>
 
-        <div class="split-grid">
-          <article class="panel-card">
-            <div class="panel-head">
-              <h3>Windows 10 / 11 (64-bit)</h3>
-              <span class="mono-badge">Win32 x64</span>
+        <div class="two-col">
+          <article class="box">
+            <div class="box-head">
+              <h3>Windows 10 / 11 (x64)</h3>
+              <span class="mono-meta">Portable ZIP</span>
             </div>
-            <p>Portable release ZIP including <code>opendm.exe</code>, <code>opendm-native-host.exe</code>, and extension packages.</p>
-            <a id="dl-win" class="btn btn-primary" href="https://github.com/nadermkhan/opendm/releases/latest" target="_blank" rel="noopener">
-              Download Windows x64 ZIP
-            </a>
-            <div class="code-block">
+            <p>Contains <code>opendm.exe</code>, <code>opendm-native-host.exe</code>, required UCRT64 runtime DLLs, and browser extensions.</p>
+            <a id="dl-win" class="btn btn-primary" href="https://github.com/nadermkhan/opendm/releases/latest" target="_blank" rel="noopener">Download Windows ZIP</a>
+            <div class="cmd-row">
               <code>.\opendm.exe --register-native-host</code>
               <button type="button" class="copy-btn" data-copy=".\opendm.exe --register-native-host" aria-label="Copy Windows native host command">Copy</button>
             </div>
           </article>
 
-          <article class="panel-card">
-            <div class="panel-head">
-              <h3>Linux (GTK4 x86_64)</h3>
-              <span class="mono-badge">.deb / .tar.gz</span>
+          <article class="box">
+            <div class="box-head">
+              <h3>Linux (x86_64 GTK4)</h3>
+              <span class="mono-meta">.deb / .tar.gz</span>
             </div>
-            <p>Debian/Ubuntu <code>.deb</code> package and portable <code>.tar.gz</code> archive with desktop launcher and native host installer.</p>
-            <a id="dl-linux" class="btn btn-primary" href="https://github.com/nadermkhan/opendm/releases/latest" target="_blank" rel="noopener">
-              Download Linux .deb / .tar.gz
-            </a>
-            <div class="code-block">
+            <p>Installs <code>opendm</code>, <code>opendm-native-host</code>, desktop launcher, and Native Messaging manifests system-wide.</p>
+            <a id="dl-linux" class="btn btn-primary" href="https://github.com/nadermkhan/opendm/releases/latest" target="_blank" rel="noopener">Download Linux Package</a>
+            <div class="cmd-row">
               <code>sudo apt install ./OpenDM-Linux-amd64.deb</code>
-              <button type="button" class="copy-btn" data-copy="sudo apt install ./OpenDM-Linux-amd64.deb" aria-label="Copy Linux install command">Copy</button>
+              <button type="button" class="copy-btn" data-copy="sudo apt install ./OpenDM-Linux-amd64.deb" aria-label="Copy Debian install command">Copy</button>
             </div>
           </article>
         </div>
       </div>
     </section>
 
-    <section id="browser" class="section section-surface">
+    <section id="browser" class="section section-paper">
       <div class="container">
-        <div class="section-head">
-          <span class="section-eyebrow">BROWSER INTEGRATION</span>
-          <h2>Firefox &amp; Chromium WebExtension</h2>
-          <p>Intercepts downloads, sniffs streaming video &amp; webpage audio, and communicates over Native Messaging.</p>
+        <div class="section-intro">
+          <p class="kicker">04 / BROWSER EXTENSION</p>
+          <h2>Firefox Add-on &amp; Chromium Integration</h2>
+          <p>Communicates with the desktop app over standard WebExtensions Native Messaging (<code>com.opendm.host</code>).</p>
         </div>
 
-        <div class="split-grid">
-          <article class="panel-card">
-            <div class="panel-head">
-              <h3>Firefox (Official AMO)</h3>
-              <span class="mono-badge badge-orange">Signed Add-on</span>
+        <div class="two-col">
+          <article class="box">
+            <div class="box-head">
+              <h3>Mozilla Firefox</h3>
+              <span class="mono-meta">extension@opendm.org</span>
             </div>
-            <p>Install the signed <strong>OpenDM Integration Module</strong> directly from Mozilla Add-ons with automatic updates.</p>
-            <a class="btn btn-firefox" href="https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/" target="_blank" rel="noopener">
-              Install from Firefox Add-ons
+            <p>Install the signed <strong>OpenDM Integration Module</strong> directly from Firefox Add-ons for automatic updates.</p>
+            <a class="btn btn-amo" href="https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/" target="_blank" rel="noopener">
+              Install from addons.mozilla.org
             </a>
           </article>
 
-          <article class="panel-card">
-            <div class="panel-head">
-              <h3>Chrome / Brave / Edge / Vivaldi</h3>
-              <span class="mono-badge">MV3 Extension</span>
+          <article class="box">
+            <div class="box-head">
+              <h3>Chrome, Brave, Edge, Vivaldi</h3>
+              <span class="mono-meta">MV3 Unpacked</span>
             </div>
-            <p>Use the Chromium bundle inside the release archive or build locally from source with Node.js:</p>
-            <div class="code-block">
+            <p>Load the <code>extension/chromium</code> folder included in the release ZIP, or build locally from the repo:</p>
+            <div class="cmd-row">
               <code>node extension/scripts/build.mjs</code>
               <button type="button" class="copy-btn" data-copy="node extension/scripts/build.mjs" aria-label="Copy extension build command">Copy</button>
             </div>
-            <p class="small-note">Load <code>dist/extension/chromium/</code> in <code>chrome://extensions/</code> with Developer mode enabled.</p>
+            <p class="note">Open <code>chrome://extensions/</code>, enable Developer mode, and load <code>dist/extension/chromium/</code>.</p>
           </article>
         </div>
       </div>
@@ -460,38 +418,38 @@
 
     <section id="faq" class="section">
       <div class="container">
-        <div class="section-head">
-          <span class="section-eyebrow">FAQ</span>
-          <h2>Frequently Asked Questions</h2>
+        <div class="section-intro">
+          <p class="kicker">05 / QUESTIONS</p>
+          <h2>Technical FAQ</h2>
         </div>
 
-        <div class="faq-list">
-          <details open>
-            <summary>How is OpenDM different from other download managers?</summary>
-            <p>OpenDM is written in pure C++20 using native Win32 API on Windows and native GTK4 on Linux—no Electron runtime, no background telemetry, and authentic dynamic mid-flight chunk splitting.</p>
-          </details>
-          <details>
-            <summary>Does the browser extension work on both videos and webpage audio?</summary>
-            <p>Yes. The OpenDM Integration Module detects HTML5 video, compact audio bars, streaming audio/HLS/DASH manifests, and YouTube / YouTube Music tracks.</p>
-          </details>
-          <details>
-            <summary>How do I connect the Firefox or Chrome extension to the desktop app?</summary>
-            <p>On Windows, launching <code>opendm.exe</code> registers the Native Messaging host automatically (or use <strong>Options -&gt; Register Browser Extension Host</strong>). On Linux, run <code>./install_desktop.sh</code> or install the <code>.deb</code> package.</p>
-          </details>
-          <details>
-            <summary>Is OpenDM completely free and open source?</summary>
-            <p>Yes. OpenDM is released under the GNU General Public License v3.0 (GPL-3.0). You can inspect, build, and contribute to the full source code on GitHub.</p>
-          </details>
+        <div class="faq-grid">
+          <div class="faq-item">
+            <h3>Why Win32 and GTK4 instead of Electron or Qt?</h3>
+            <p>Direct OS toolkits keep memory footprint minimal, start instantaneously when triggered from the browser native host, and render crisp native fonts at any DPI scale.</p>
+          </div>
+          <div class="faq-item">
+            <h3>Does the extension detect audio-only streams?</h3>
+            <p>Yes. It inspects HTTP <code>206 Partial Content</code> ranges, <code>&lt;audio&gt;</code> elements, Resource Timing audio fetches, and YouTube Music tracks, surfacing a "Download this audio" control.</p>
+          </div>
+          <div class="faq-item">
+            <h3>How do I link the extension to the desktop binary?</h3>
+            <p>On Windows, opening <code>opendm.exe</code> registers HKCU Native Messaging keys automatically. On Linux, installing the <code>.deb</code> or running <code>./install_desktop.sh</code> writes the host manifests.</p>
+          </div>
+          <div class="faq-item">
+            <h3>What is the license?</h3>
+            <p>GNU General Public License v3.0 (GPL-3.0). Full source code, CMake build scripts, and unit tests are public on GitHub.</p>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container footer-row">
-      <p>OpenDM — Created by <a href="https://github.com/nadermkhan" target="_blank" rel="noopener">Nader Mahbub Khan</a> • GPL-3.0 License</p>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>OpenDM by <a href="https://github.com/nadermkhan" target="_blank" rel="noopener">Nader Mahbub Khan</a> — GPL-3.0</p>
       <div class="footer-links">
-        <a href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/nadermkhan/opendm" target="_blank" rel="noopener">Repository</a>
         <a href="https://github.com/nadermkhan/opendm/releases" target="_blank" rel="noopener">Releases</a>
         <a href="https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/" target="_blank" rel="noopener">Firefox Add-on</a>
         <a href="https://github.com/nadermkhan/opendm/issues" target="_blank" rel="noopener">Issues</a>
@@ -499,18 +457,15 @@
     </div>
   </footer>
 
-  <!-- Accessible Screenshot Lightbox -->
+  <!-- Lightbox Modal -->
   <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-labelledby="lightbox-caption">
-    <div class="lightbox-backdrop" data-close-lightbox></div>
-    <div class="lightbox-content">
-      <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close screenshot preview">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="18" y1="6" x2="6" y2="18"/>
-          <line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
-      </button>
+    <div class="lightbox-scrim" data-close-lightbox></div>
+    <div class="lightbox-dialog">
+      <div class="lightbox-bar">
+        <p id="lightbox-caption"></p>
+        <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close preview">Close [Esc]</button>
+      </div>
       <img id="lightbox-img" src="" alt="">
-      <p id="lightbox-caption"></p>
     </div>
   </div>
 

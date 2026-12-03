@@ -4,10 +4,10 @@
     if (liveStatus) liveStatus.textContent = msg;
   };
 
-  // Accessible platform screenshot tabs (click + Left/Right keyboard navigation)
-  const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
-  const winGallery = document.getElementById("gallery-win32");
-  const linuxGallery = document.getElementById("gallery-linux");
+  // Platform tabs (click + ArrowLeft/ArrowRight keyboard support)
+  const tabBtns = Array.from(document.querySelectorAll(".tab"));
+  const winPanel = document.getElementById("panel-win32");
+  const linuxPanel = document.getElementById("panel-linux");
 
   function selectPlatform(targetBtn) {
     const target = targetBtn.getAttribute("data-platform");
@@ -16,9 +16,9 @@
       b.classList.toggle("active", active);
       b.setAttribute("aria-selected", active ? "true" : "false");
     }
-    if (winGallery && linuxGallery) {
-      winGallery.classList.toggle("hidden", target !== "win32");
-      linuxGallery.classList.toggle("hidden", target !== "linux");
+    if (winPanel && linuxPanel) {
+      winPanel.classList.toggle("hidden", target !== "win32");
+      linuxPanel.classList.toggle("hidden", target !== "linux");
     }
   }
 
@@ -37,7 +37,7 @@
     });
   });
 
-  // Copy-to-clipboard buttons for CLI snippets
+  // CLI copy buttons with feedback
   for (const copyBtn of document.querySelectorAll(".copy-btn")) {
     copyBtn.addEventListener("click", async () => {
       const text = copyBtn.getAttribute("data-copy") || "";
@@ -49,14 +49,14 @@
         announce(`Copied command: ${text}`);
         setTimeout(() => {
           copyBtn.textContent = orig;
-        }, 1600);
+        }, 1500);
       } catch {
-        // Ignore clipboard permission errors
+        copyBtn.textContent = "Failed";
       }
     });
   }
 
-  // Accessible screenshot lightbox with Escape + focus return
+  // Lightbox preview with Escape + focus restore
   const lightbox = document.getElementById("lightbox");
   const lightboxImg = document.getElementById("lightbox-img");
   const lightboxCap = document.getElementById("lightbox-caption");
@@ -81,28 +81,37 @@
     lastTrigger = null;
   }
 
-  for (const zoomBtn of document.querySelectorAll(".img-zoom-btn")) {
-    zoomBtn.addEventListener("click", () => openLightbox(zoomBtn));
+  for (const btn of document.querySelectorAll(".zoom-trigger")) {
+    btn.addEventListener("click", () => openLightbox(btn));
   }
-
   lightboxClose?.addEventListener("click", closeLightbox);
-  for (const backdrop of document.querySelectorAll("[data-close-lightbox]")) {
-    backdrop.addEventListener("click", closeLightbox);
+  for (const scrim of document.querySelectorAll("[data-close-lightbox]")) {
+    scrim.addEventListener("click", closeLightbox);
   }
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") closeLightbox();
   });
 
-  // Progressive enhancement: resolve direct asset download links from latest GitHub Release
+  // Release state (loading -> ready or explicit fallback)
+  const releaseStatus = document.getElementById("release-status");
+  const statusText = releaseStatus?.querySelector(".status-text");
+
   fetch("https://api.github.com/repos/nadermkhan/opendm/releases/latest", {
     headers: { Accept: "application/vnd.github+json" },
   })
     .then((r) => (r.ok ? r.json() : null))
     .then((rel) => {
-      if (!rel || !Array.isArray(rel.assets)) return;
-      const meta = document.getElementById("release-meta");
-      if (meta && rel.tag_name) {
-        meta.textContent = `Latest release: ${rel.tag_name} • Windows 10/11 (x64) & Linux (amd64 .deb / .tar.gz)`;
+      if (!rel || !Array.isArray(rel.assets)) {
+        throw new Error("No release payload");
+      }
+      if (releaseStatus && statusText) {
+        releaseStatus.classList.remove("is-loading");
+        releaseStatus.classList.add("is-ready");
+        const tag = rel.tag_name || "latest";
+        const dateStr = rel.published_at ? rel.published_at.slice(0, 10) : "";
+        statusText.textContent = dateStr
+          ? `Latest build ${tag} (${dateStr}) — Windows x64 ZIP & Linux .deb ready`
+          : `Latest build ${tag} — Windows x64 ZIP & Linux .deb ready`;
       }
       const winAsset = rel.assets.find((a) => /Windows.*\.zip$/i.test(a.name || ""));
       const debAsset = rel.assets.find((a) => /\.deb$/i.test(a.name || ""));
@@ -117,6 +126,10 @@
       }
     })
     .catch(() => {
-      // Keep fallback links to releases/latest
+      if (releaseStatus && statusText) {
+        releaseStatus.classList.remove("is-loading");
+        releaseStatus.classList.add("is-fallback");
+        statusText.textContent = "Windows x64 Portable ZIP & Linux amd64 (.deb / .tar.gz) via GitHub Releases";
+      }
     });
 })();
