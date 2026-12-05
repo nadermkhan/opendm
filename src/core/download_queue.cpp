@@ -581,6 +581,14 @@ std::string QueueManager::get_default_save_dir() const {
     return default_save_dir_.empty() ? sys::get_downloads_dir_utf8() : default_save_dir_;
 }
 
+void QueueManager::set_show_completion_dialog(bool show) {
+    show_completion_dialog_.store(show, std::memory_order_relaxed);
+}
+
+bool QueueManager::is_show_completion_dialog() const {
+    return show_completion_dialog_.load(std::memory_order_relaxed);
+}
+
 std::string QueueManager::get_default_storage_path() {
     fs::path dir = sys::path_from_utf8(sys::get_appdata_dir_utf8());
     std::error_code ec;
@@ -662,7 +670,8 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"max_concurrent_downloads", max_conc},
             {"global_limit_enabled", gl_enabled},
             {"global_limit_bytes_per_sec", gl_bps},
-            {"default_save_dir", save_dir}
+            {"default_save_dir", save_dir},
+            {"show_completion_dialog", show_completion_dialog_.load(std::memory_order_relaxed)}
         }},
         {"queues", std::move(queues_arr)}
     };
@@ -743,11 +752,13 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         bool gl_en = s.value("global_limit_enabled", false);
         uint64_t gl_bps = s.value("global_limit_bytes_per_sec", uint64_t{0});
         std::string sdir = s.value("default_save_dir", std::string{});
+        bool show_complete = s.value("show_completion_dialog", true);
 
         if (main_queue_) main_queue_->set_max_concurrent(mconc);
         enable_global_speed_limit(gl_en);
         set_global_speed_limit(gl_bps);
         if (!sdir.empty()) set_default_save_dir(sdir);
+        set_show_completion_dialog(show_complete);
     }
     default_max_connections_.store(std::clamp<size_t>(dmc, 1, 32), std::memory_order_relaxed);
 

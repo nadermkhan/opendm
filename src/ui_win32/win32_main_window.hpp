@@ -7,9 +7,11 @@
 #include <vector>
 #include <map>
 #include <deque>
+#include <unordered_map>
 #include <unordered_set>
 #include "../ipc/ipc_server.hpp"
 #include "../core/download_queue.hpp"
+#include "win32_download_complete_dialog.hpp"
 #include "win32_progress_dialog.hpp"
 
 namespace opendm {
@@ -32,6 +34,9 @@ public:
     void post_prompt_download(const DownloadPromptInfo& info);
     // Thread-safe: restores and brings main window to foreground on the UI thread.
     void post_present();
+
+    // Processes dialog keyboard navigation (Tab/Enter/Esc) for modeless child dialogs.
+    bool preprocess_message(MSG* msg);
 
     bool save_snapshot(const std::string& filename);
 
@@ -71,7 +76,7 @@ private:
     void refresh_downloads_list();
     void update_toolbar_sensitivity();
     void apply_dpi_scaling(UINT new_dpi);
-    void drain_completed_notices();
+    void notify_session_completed(const std::shared_ptr<DownloadSession>& session);
     bool extract_youtube_with_progress(const std::string& url, struct YouTubeVideoInfo& out_info, std::string& out_err);
     bool extract_youtube_playlist_with_progress(const std::string& url, struct YouTubePlaylistInfo& out_info, std::string& out_err);
 
@@ -107,12 +112,11 @@ private:
     // Re-entrancy guards (modal MessageBox loops keep dispatching WM_TIMER / keys)
     bool delete_in_progress_{false};
     bool refreshing_list_{false};
-    bool completion_modal_active_{false};
     bool prompt_in_progress_{false};
     bool closing_{false};
     std::deque<DownloadPromptInfo> prompt_queue_;
-    std::deque<std::pair<std::string, uint64_t>> completed_notices_;
-    std::unordered_set<std::string> completed_notified_ids_;
+    std::unique_ptr<Win32DownloadCompleteDialog> complete_dialog_;
+    std::unordered_map<std::string, uint64_t> notified_completion_serials_;
     // Last text rendered per row/column, to avoid redundant ListView updates
     std::vector<std::vector<std::wstring>> row_cache_;
     std::vector<int> row_icon_cache_;

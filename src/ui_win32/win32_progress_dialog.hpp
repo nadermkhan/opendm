@@ -11,7 +11,9 @@ namespace win32 {
 
 class Win32ProgressDialog {
 public:
-    explicit Win32ProgressDialog(std::shared_ptr<DownloadSession> session, HWND parent = nullptr);
+    explicit Win32ProgressDialog(std::shared_ptr<DownloadSession> session,
+                                 HWND parent = nullptr,
+                                 HWND notify_hwnd = nullptr);
     ~Win32ProgressDialog();
 
     void show();
@@ -31,6 +33,7 @@ private:
 
     std::shared_ptr<DownloadSession> session_;
     HWND parent_{nullptr};
+    HWND notify_hwnd_{nullptr};
     HWND hwnd_{nullptr};
 
     HWND hStaticStatus_{nullptr};

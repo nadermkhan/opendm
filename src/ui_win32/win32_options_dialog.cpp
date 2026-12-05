@@ -31,6 +31,7 @@ struct OptionsDialogState {
     // General tab controls
     HWND hChkStartup{nullptr};
     HWND hChkClipboard{nullptr};
+    HWND hChkShowComplete{nullptr};
     HWND hBtnRegisterExt{nullptr};
     HWND hLblExtStatus{nullptr};
 
@@ -149,6 +150,10 @@ LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         QueueManager::instance().set_default_save_dir(save_dir);
                     }
                 }
+                if (state->hChkShowComplete) {
+                    bool show_complete = (SendMessageW(state->hChkShowComplete, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    QueueManager::instance().set_show_completion_dialog(show_complete);
+                }
                 QueueManager::instance().save_to_file();
                 state->done = true;
                 DestroyWindow(hwnd);
@@ -248,8 +253,17 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
     SendMessageW(state.hChkClipboard, BM_SETCHECK, BST_CHECKED, 0);
     state.tab_controls[0].push_back(state.hChkClipboard);
 
+    state.hChkShowComplete = CreateWindowExW(0, L"BUTTON", L"Show \"Download complete\" dialog",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y + DpiHelper::scale(56, dpi), page_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkShowComplete, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    if (QueueManager::instance().is_show_completion_dialog()) {
+        SendMessageW(state.hChkShowComplete, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[0].push_back(state.hChkShowComplete);
+
     state.hBtnRegisterExt = CreateWindowExW(0, L"BUTTON", L"Register Browser Extension Host",
-        WS_CHILD | BS_PUSHBUTTON | WS_TABSTOP, page_x, page_y + DpiHelper::scale(68, dpi),
+        WS_CHILD | BS_PUSHBUTTON | WS_TABSTOP, page_x, page_y + DpiHelper::scale(90, dpi),
         DpiHelper::scale(220, dpi), DpiHelper::scale(28, dpi),
         hwnd, (HMENU)602, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hBtnRegisterExt, WM_SETFONT, (WPARAM)state.hFont, TRUE);
@@ -259,7 +273,7 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
         ? L"Status: Registered for Chromium & Firefox browsers."
         : L"Status: Not registered yet. Click above to enable browser integration.";
     state.hLblExtStatus = CreateWindowExW(0, L"STATIC", ext_status,
-        WS_CHILD, page_x, page_y + DpiHelper::scale(104, dpi), page_w, DpiHelper::scale(36, dpi),
+        WS_CHILD, page_x, page_y + DpiHelper::scale(126, dpi), page_w, DpiHelper::scale(36, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hLblExtStatus, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     state.tab_controls[0].push_back(state.hLblExtStatus);

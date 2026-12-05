@@ -55,7 +55,6 @@ std::string get_url_domain(const std::string& url) {
 constexpr UINT WM_APP_PROMPT_DOWNLOAD    = WM_APP + 41;
 constexpr UINT WM_APP_PRESENT_MAIN       = WM_APP + 42;
 constexpr UINT WM_APP_PROGRESS_COMPLETED = WM_APP + 201;
-constexpr UINT WM_APP_DRAIN_COMPLETIONS  = WM_APP + 202;
 constexpr UINT WM_APP_YT_EXTRACT_DONE    = WM_APP + 203;
 
 inline std::wstring utf8_to_wide(const std::string& s) {
@@ -165,6 +164,10 @@ Win32MainWindow::Win32MainWindow(HINSTANCE hInstance) : hInstance_(hInstance) {
 }
 
 Win32MainWindow::~Win32MainWindow() {
+    if (complete_dialog_) {
+        complete_dialog_->close();
+        complete_dialog_.reset();
+    }
     if (timer_id_) {
         KillTimer(hwnd_, timer_id_);
         timer_id_ = 0;
@@ -207,6 +210,19 @@ void Win32MainWindow::post_present() {
     PostMessageW(hwnd_, WM_APP_PRESENT_MAIN, 0, 0);
 }
 
+bool Win32MainWindow::preprocess_message(MSG* msg) {
+    if (!msg) return false;
+    if (complete_dialog_ && complete_dialog_->is_open()) {
+        HWND dlg_hwnd = complete_dialog_->get_hwnd();
+        if (dlg_hwnd && (msg->hwnd == dlg_hwnd || IsChild(dlg_hwnd, msg->hwnd))) {
+            if (IsDialogMessageW(dlg_hwnd, msg)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void Win32MainWindow::setup_ui() {
     const wchar_t* className = L"OpenDM_MainWindow";
 
@@ -243,10 +259,10 @@ void Win32MainWindow::setup_ui() {
     setup_downloads_view();
     setup_statusbar();
 
-    // Seed completed IDs so sessions loaded from disk don't replay completion popups
+    // Seed completed IDs loaded from disk (serial == 0) so restarts don't replay completion popups
     for (const auto& s : QueueManager::instance().get_main_queue().get_all_sessions()) {
-        if (s && s->get_status() == SessionStatus::COMPLETED) {
-            completed_notified_ids_.insert(s->get_id());
+        if (s && s->get_status() == SessionStatus::COMPLETED && s->get_completion_serial() == 0) {
+            notified_completion_serials_[s->get_id()] = 0;
         }
     }
 
@@ -602,26 +618,28 @@ void Win32MainWindow::refresh_downloads_list() {
 
     auto all_sessions = QueueManager::instance().get_main_queue().get_all_sessions();
 
-    // Detect newly completed downloads even if their progress dialog was closed
-    bool queued_completion = false;
+    // Prune tracking entries for sessions no longer in queue and collect newly completed ones
+    std::unordered_set<std::string> live_ids;
+    live_ids.reserve(all_sessions.size());
+    std::vector<std::shared_ptr<DownloadSession>> newly_completed;
     for (const auto& s : all_sessions) {
-        if (s && s->get_status() == SessionStatus::COMPLETED &&
-            completed_notified_ids_.find(s->get_id()) == completed_notified_ids_.end()) {
-            completed_notified_ids_.insert(s->get_id());
-            auto dlg_it = active_progress_dialogs_.find(s->get_id());
-            if (dlg_it != active_progress_dialogs_.end()) {
-                auto dlg = dlg_it->second;
-                active_progress_dialogs_.erase(dlg_it);
-                if (dlg) dlg->close();
+        if (!s) continue;
+        const std::string& sid = s->get_id();
+        live_ids.insert(sid);
+        if (s->get_status() == SessionStatus::COMPLETED) {
+            const uint64_t serial = s->get_completion_serial();
+            auto it = notified_completion_serials_.find(sid);
+            if (it == notified_completion_serials_.end() || it->second != serial) {
+                newly_completed.push_back(s);
             }
-            auto prog = s->get_progress();
-            uint64_t sz = prog.total_size > 0 ? static_cast<uint64_t>(prog.total_size) : 0;
-            completed_notices_.emplace_back(s->get_destination_path(), sz);
-            queued_completion = true;
         }
     }
-    if (queued_completion && hwnd_ && IsWindow(hwnd_)) {
-        PostMessageW(hwnd_, WM_APP_DRAIN_COMPLETIONS, 0, 0);
+    for (auto it = notified_completion_serials_.begin(); it != notified_completion_serials_.end(); ) {
+        if (live_ids.find(it->first) == live_ids.end()) {
+            it = notified_completion_serials_.erase(it);
+        } else {
+            ++it;
+        }
     }
 
     std::vector<std::shared_ptr<DownloadSession>> visible_sessions;
@@ -796,17 +814,45 @@ void Win32MainWindow::refresh_downloads_list() {
     SendMessageW(hStatusbar_, SB_SETTEXTW, 2, (LPARAM)lim_txt.c_str());
 
     update_toolbar_sensitivity();
+
+    for (const auto& s : newly_completed) {
+        notify_session_completed(s);
+    }
 }
 
-void Win32MainWindow::drain_completed_notices() {
-    if (completion_modal_active_ || closing_ || delete_in_progress_ || prompt_in_progress_) return;
-    completion_modal_active_ = true;
-    while (!completed_notices_.empty() && !closing_ && hwnd_ && IsWindow(hwnd_)) {
-        auto item = std::move(completed_notices_.front());
-        completed_notices_.pop_front();
-        Win32DownloadCompleteDialog::show(hwnd_, item.first, item.second);
+void Win32MainWindow::notify_session_completed(const std::shared_ptr<DownloadSession>& session) {
+    if (!session || closing_ || !hwnd_ || !IsWindow(hwnd_)) return;
+    if (session->get_status() != SessionStatus::COMPLETED) return;
+
+    const std::string id = session->get_id();
+    const uint64_t serial = session->get_completion_serial();
+
+    auto it = notified_completion_serials_.find(id);
+    if (it != notified_completion_serials_.end() && it->second == serial) {
+        return;
     }
-    completion_modal_active_ = false;
+    notified_completion_serials_[id] = serial;
+
+    auto dlg_it = active_progress_dialogs_.find(id);
+    if (dlg_it != active_progress_dialogs_.end()) {
+        auto dlg = dlg_it->second;
+        active_progress_dialogs_.erase(dlg_it);
+        if (dlg) dlg->close();
+    }
+
+    if (!QueueManager::instance().is_show_completion_dialog()) {
+        return;
+    }
+
+    if (!complete_dialog_) {
+        complete_dialog_ = std::make_unique<Win32DownloadCompleteDialog>();
+    }
+    auto prog = session->get_progress();
+    uint64_t sz = prog.total_size > 0 ? static_cast<uint64_t>(prog.total_size) : 0;
+    complete_dialog_->add_completed_item(
+        hwnd_,
+        CompletedDownloadItem{id, session->get_destination_path(), sz}
+    );
 }
 
 bool Win32MainWindow::extract_youtube_with_progress(const std::string& url, YouTubeVideoInfo& out_info, std::string& out_err) {
@@ -1008,7 +1054,7 @@ void Win32MainWindow::show_progress_dialog(std::shared_ptr<DownloadSession> sess
         return;
     }
     HWND prog_owner = (hwnd_ && IsWindow(hwnd_) && IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) ? hwnd_ : nullptr;
-    auto prog_dlg = std::make_shared<Win32ProgressDialog>(session, prog_owner);
+    auto prog_dlg = std::make_shared<Win32ProgressDialog>(session, prog_owner, hwnd_);
     prog_dlg->show();
     bring_popup_to_foreground(prog_dlg->get_hwnd(), false);
     active_progress_dialogs_[id] = prog_dlg;
@@ -1372,6 +1418,7 @@ void Win32MainWindow::on_delete() {
 
         // Non-blocking: threads are joined and temp files removed in the background
         QueueManager::instance().get_main_queue().remove_session(id);
+        notified_completion_serials_.erase(id);
 
         if (selected_session_id_ == id) {
             selected_session_id_.clear();
@@ -1402,6 +1449,7 @@ void Win32MainWindow::on_delete_completed() {
                 // Batch: persist once after the loop instead of once per item
                 if (QueueManager::instance().get_main_queue().remove_session(id, false)) {
                     removed_any = true;
+                    notified_completion_serials_.erase(id);
                     if (selected_session_id_ == id) selected_session_id_.clear();
                 }
             }
@@ -1657,24 +1705,17 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_APP_PROGRESS_COMPLETED: {
             std::unique_ptr<std::string> sid(reinterpret_cast<std::string*>(lParam));
             if (self && sid) {
-                auto s = QueueManager::instance().find_session(*sid);
-                if (s && self->completed_notified_ids_.insert(*sid).second) {
-                    auto prog = s->get_progress();
-                    uint64_t sz = prog.total_size > 0 ? static_cast<uint64_t>(prog.total_size) : 0;
-                    self->completed_notices_.emplace_back(s->get_destination_path(), sz);
-                }
                 auto dlg_it = self->active_progress_dialogs_.find(*sid);
                 if (dlg_it != self->active_progress_dialogs_.end()) {
                     auto dlg = dlg_it->second;
                     self->active_progress_dialogs_.erase(dlg_it);
                     if (dlg) dlg->close();
                 }
-                self->drain_completed_notices();
+                auto s = QueueManager::instance().find_session(*sid);
+                if (s && s->get_status() == SessionStatus::COMPLETED) {
+                    self->notify_session_completed(s);
+                }
             }
-            return 0;
-        }
-        case WM_APP_DRAIN_COMPLETIONS: {
-            if (self) self->drain_completed_notices();
             return 0;
         }
         case WM_INITMENUPOPUP: {
@@ -1902,7 +1943,9 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_DESTROY: {
             if (self) {
                 self->closing_ = true;
-                self->completed_notices_.clear();
+                if (self->complete_dialog_) {
+                    self->complete_dialog_->close();
+                }
                 if (self->timer_id_) {
                     KillTimer(hwnd, self->timer_id_);
                     self->timer_id_ = 0;

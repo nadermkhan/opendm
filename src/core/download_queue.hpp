@@ -144,6 +144,10 @@ public:
     void set_default_save_dir(const std::string& dir);
     std::string get_default_save_dir() const;
 
+    // Completion dialog preference
+    void set_show_completion_dialog(bool show);
+    bool is_show_completion_dialog() const;
+
     // State persistence across application restarts
     static std::string get_default_storage_path();
     void set_storage_path(const std::string& path);
@@ -180,6 +184,7 @@ private:
     bool global_limit_enabled_{false};
     uint64_t global_limit_bytes_per_sec_{0};
     std::atomic<size_t> default_max_connections_{16};
+    std::atomic<bool> show_completion_dialog_{true};
     mutable std::atomic<bool> dirty_{false};
 
     std::mutex teardown_mutex_;

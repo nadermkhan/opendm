@@ -219,8 +219,42 @@ target_link_libraries(test_youtube_playlist PRIVATE
 )
 add_test(NAME YouTubePlaylistTest COMMAND test_youtube_playlist)
 
+if(WIN32)
+    add_executable(test_completion_dialog
+        tests/test_completion_dialog.cpp
+        src/ui_win32/dpi_helper.cpp
+        src/ui_win32/win32_assets.cpp
+        src/ui_win32/win32_dialogs_common.cpp
+        src/ui_win32/win32_add_url_dialog.cpp
+        src/ui_win32/win32_download_info_dialog.cpp
+        src/ui_win32/win32_download_complete_dialog.cpp
+        src/ui_win32/win32_progress_dialog.cpp
+        src/ui_win32/win32_options_dialog.cpp
+        src/ui_win32/win32_about_dialog.cpp
+        src/ui_win32/win32_properties_dialog.cpp
+        src/ui_win32/win32_zip_preview_dialog.cpp
+        src/ui_win32/win32_youtube_format_dialog.cpp
+        src/ui_win32/win32_youtube_playlist_dialog.cpp
+        src/ui_win32/win32_grabber_dialog.cpp
+        src/ui_win32/win32_main_window.cpp
+        src/ui_win32/opendm.rc
+    )
+    target_link_libraries(test_completion_dialog PRIVATE
+        opendm_core
+        ${OPENDM_WIN32_LIBS}
+    )
+else()
+    add_executable(test_completion_dialog
+        tests/test_completion_dialog.cpp
+    )
+    target_link_libraries(test_completion_dialog PRIVATE
+        opendm_core
+    )
+endif()
+add_test(NAME CompletionDialogTest COMMAND test_completion_dialog)
+
 # Ensure assertions remain enabled in test suites across all build types
-foreach(test_tgt test_chunk_manager test_zip_previewer test_media_muxer test_integration test_dash_parser test_session_pause test_youtube_engine test_youtube_playlist)
+foreach(test_tgt test_chunk_manager test_zip_previewer test_media_muxer test_integration test_dash_parser test_session_pause test_youtube_engine test_youtube_playlist test_completion_dialog)
     target_compile_options(${test_tgt} PRIVATE -UNDEBUG)
     if(WIN32)
         target_link_libraries(${test_tgt} PRIVATE ws2_32 shlwapi)

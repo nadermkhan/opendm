@@ -18,8 +18,8 @@ constexpr UINT WM_APP_PROGRESS_COMPLETED = WM_APP + 201;
 
 } // namespace
 
-Win32ProgressDialog::Win32ProgressDialog(std::shared_ptr<DownloadSession> session, HWND parent)
-    : session_(session), parent_(parent) {
+Win32ProgressDialog::Win32ProgressDialog(std::shared_ptr<DownloadSession> session, HWND parent, HWND notify_hwnd)
+    : session_(session), parent_(parent), notify_hwnd_(notify_hwnd ? notify_hwnd : parent) {
     dpi_ = DpiHelper::get_dpi(parent);
     hFont_ = DpiHelper::create_font(9, FW_NORMAL, false, dpi_);
     hFontBold_ = DpiHelper::create_font(9, FW_SEMIBOLD, false, dpi_);
@@ -217,15 +217,15 @@ void Win32ProgressDialog::update_ui() {
             std::string sid = session_->get_id();
             std::string dest_path = session_->get_destination_path();
             uint64_t total_sz = prog.total_size > 0 ? static_cast<uint64_t>(prog.total_size) : 0;
-            HWND parent_wnd = parent_;
+            HWND notify_wnd = notify_hwnd_;
             close();
-            if (parent_wnd && IsWindow(parent_wnd)) {
+            if (notify_wnd && IsWindow(notify_wnd)) {
                 auto* pid = new std::string(sid);
-                if (!PostMessageW(parent_wnd, WM_APP_PROGRESS_COMPLETED, 0, reinterpret_cast<LPARAM>(pid))) {
+                if (!PostMessageW(notify_wnd, WM_APP_PROGRESS_COMPLETED, 0, reinterpret_cast<LPARAM>(pid))) {
                     delete pid;
                 }
-            } else {
-                Win32DownloadCompleteDialog::show(GetDesktopWindow(), dest_path, total_sz);
+            } else if (QueueManager::instance().is_show_completion_dialog()) {
+                Win32DownloadCompleteDialog::show(nullptr, dest_path, total_sz);
             }
             return;
         }

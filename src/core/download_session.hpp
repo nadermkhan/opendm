@@ -103,6 +103,7 @@ public:
     void set_category(const std::string& cat);
     void set_custom_filename(const std::string& fname);
     SessionStatus get_status() const { return status_.load(); }
+    uint64_t get_completion_serial() const { return completion_serial_.load(std::memory_order_acquire); }
     DownloadProgress get_progress() const;
     bool is_pause_requested() const { return pause_requested_.load(); }
     bool is_stop_requested() const { return stop_requested_.load(); }
@@ -179,6 +180,7 @@ private:
     std::atomic<bool> yt_cancel_requested_{false};
     std::atomic<long> last_worker_http_code_{0};
     std::atomic<SessionStatus> status_{SessionStatus::IDLE};
+    std::atomic<uint64_t> completion_serial_{0};
     std::atomic<bool> stop_requested_{false};
     std::atomic<bool> pause_requested_{false};
     std::atomic<bool> disposed_{false};

@@ -2246,6 +2246,7 @@ void DownloadSession::assemble_file() {
         }
     }
 
+    completion_serial_.fetch_add(1, std::memory_order_release);
     status_ = SessionStatus::COMPLETED;
 
     std::string lm_str;

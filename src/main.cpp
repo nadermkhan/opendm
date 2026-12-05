@@ -641,6 +641,9 @@ int main(int argc, char* argv[]) {
             // Only route keystrokes aimed at the main window (or its children) through
             // the accelerator table; otherwise e.g. pressing Del inside a progress
             // window would trigger "Delete download" in the main list.
+            if (main_win->preprocess_message(&msg)) {
+                continue;
+            }
             HWND main_hwnd = main_win->get_hwnd();
             bool for_main = (msg.hwnd == main_hwnd) || IsChild(main_hwnd, msg.hwnd);
             if (!hAccel || !for_main || !TranslateAcceleratorW(main_hwnd, hAccel, &msg)) {
