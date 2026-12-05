@@ -293,3 +293,18 @@ test("YouTube playlist URL classification and protocol helpers behave accurately
   });
   assert.equal(singleMsg.prefer_single_video, true);
 });
+
+test("Popup UI exposes separate Video and Audio Only tabs for YouTube videos", () => {
+  const html = fs.readFileSync(path.join(repoRoot, "extension/src/popup/popup.html"), "utf8");
+  const css = fs.readFileSync(path.join(repoRoot, "extension/src/popup/popup.css"), "utf8");
+  const js = fs.readFileSync(path.join(repoRoot, "extension/src/popup/popup.js"), "utf8");
+
+  assert(html.includes('id="yt-tabs"'));
+  assert(html.includes('id="tab-yt-video"'));
+  assert(html.includes('id="tab-yt-audio"'));
+  assert(css.includes(".yt-tabs"));
+  assert(css.includes(".yt-tab.active"));
+  assert(js.includes("sortVideoOptions"));
+  assert(js.includes("sortAudioOptions"));
+  assert(js.includes('activeYtTab === "audio"'));
+});

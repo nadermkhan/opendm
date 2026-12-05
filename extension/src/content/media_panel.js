@@ -407,15 +407,15 @@
     #opendm-menu {
       display: none;
       margin-top: 4px;
-      min-width: 260px;
-      max-width: 360px;
-      max-height: 280px;
+      min-width: 295px;
+      max-width: 380px;
+      max-height: 340px;
       overflow-y: auto;
       background: #0f172a;
       border: 1px solid #334155;
       border-radius: 8px;
       box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
-      padding: 4px;
+      padding: 6px;
     }
     #opendm-menu.opendm-menu-up {
       position: absolute;
@@ -424,11 +424,74 @@
       margin-top: 0;
       margin-bottom: 4px;
     }
+    .opendm-yt-header {
+      padding: 2px 4px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #cbd5e1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .opendm-yt-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 3px;
+      margin-bottom: 6px;
+      background: #020617;
+      border: 1px solid #334155;
+      border-radius: 6px;
+    }
+    .opendm-yt-tab {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 5px 8px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .opendm-yt-tab:hover:not(.active) {
+      color: #f8fafc;
+      background: rgba(148, 163, 184, 0.12);
+    }
+    .opendm-yt-tab.active {
+      background: #0ea5e9;
+      color: #ffffff;
+    }
+    .opendm-yt-tab-count {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.45);
+    }
+    .opendm-yt-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-height: 205px;
+      overflow-y: auto;
+    }
+    .opendm-menu-footer {
+      border-top: 1px solid #1e293b;
+      margin-top: 5px;
+      padding-top: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
     .opendm-menu-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
       width: 100%;
       background: transparent;
       border: none;
@@ -442,9 +505,47 @@
     .opendm-menu-item:hover {
       background: #1e293b;
     }
+    .opendm-item-left {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      gap: 2px;
+    }
+    .opendm-item-main {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 600;
+      color: #f8fafc;
+    }
+    .opendm-item-detail {
+      font-size: 11px;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .opendm-pill {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(148, 163, 184, 0.18);
+      color: #cbd5e1;
+      flex-shrink: 0;
+    }
+    .opendm-pill-fps {
+      background: rgba(14, 165, 233, 0.2);
+      color: #7dd3fc;
+    }
+    .opendm-pill-best {
+      background: rgba(34, 197, 94, 0.22);
+      color: #86efac;
+    }
     .opendm-menu-sub {
       color: #94a3b8;
       font-size: 11px;
+      font-weight: 600;
       flex-shrink: 0;
     }
     .opendm-menu-status {
@@ -522,6 +623,7 @@
   let lastYtUrl = "";
   let lastObservedHref = win.location?.href || "";
   let ytLoading = false;
+  let activeYtTab = isYouTubeMusicHost() ? "audio" : "video";
   let dismissedAudioSig = "";
   const reportedSubframeUrls = new Set();
 
@@ -667,83 +769,181 @@
     return true;
   }
 
+  function parseYtResolution(opt) {
+    const m = String(opt?.quality || opt?.label || "").match(/(\d{3,4})p/i);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
+  function parseYtBitrate(opt) {
+    const m = String(opt?.quality || opt?.label || "").match(/(\d+(?:\.\d+)?)\s*k/i);
+    return m ? parseFloat(m[1]) : 0;
+  }
+
+  function parseYtAudioTrackHint(label) {
+    const m = String(label || "").match(/\[Video\s*\+\s*([^\]]+)\]/i);
+    return m ? m[1].trim() : "";
+  }
+
+  function sortYouTubeVideoOptions(options) {
+    return [...options].sort((a, b) => {
+      const resDiff = parseYtResolution(b) - parseYtResolution(a);
+      if (resDiff !== 0) return resDiff;
+      const fpsDiff = (Number(b.fps) || 0) - (Number(a.fps) || 0);
+      if (fpsDiff !== 0) return fpsDiff;
+      const muxDiff = (b.is_muxed ? 1 : 0) - (a.is_muxed ? 1 : 0);
+      if (muxDiff !== 0) return muxDiff;
+      const aMp4 = String(a.container || "").toUpperCase() === "MP4" ? 1 : 0;
+      const bMp4 = String(b.container || "").toUpperCase() === "MP4" ? 1 : 0;
+      if (bMp4 !== aMp4) return bMp4 - aMp4;
+      return (Number(b.size) || 0) - (Number(a.size) || 0);
+    });
+  }
+
+  function sortYouTubeAudioOptions(options) {
+    return [...options].sort((a, b) => {
+      const brDiff = parseYtBitrate(b) - parseYtBitrate(a);
+      if (brDiff !== 0) return brDiff;
+      const aM4a = String(a.container || "").toUpperCase() === "M4A" ? 1 : 0;
+      const bM4a = String(b.container || "").toUpperCase() === "M4A" ? 1 : 0;
+      if (bM4a !== aM4a) return bM4a - aM4a;
+      return (Number(b.size) || 0) - (Number(a.size) || 0);
+    });
+  }
+
+  function buildYouTubeFormatItem(opt, title) {
+    const primaryUrl = opt.video_url || opt.url;
+    if (!primaryUrl) return null;
+    const isAudio = Boolean(opt.is_audio);
+    const ext = String(opt.container || (isAudio ? "m4a" : "mp4")).toLowerCase();
+    const extUpper = ext.toUpperCase();
+    const sizeText = opt.size_str || formatBytes(opt.size);
+    const pills = [];
+    let mainLabel = "";
+    let detail = "";
+
+    if (isAudio) {
+      mainLabel = opt.quality || "Audio";
+      pills.push({ text: extUpper, cls: "" });
+      detail = "Audio Only";
+    } else {
+      mainLabel = opt.quality || "Video";
+      const fps = Number(opt.fps) || 0;
+      if (fps > 30) pills.push({ text: `${fps}fps`, cls: "opendm-pill-fps" });
+      pills.push({ text: extUpper, cls: "" });
+      detail = opt.is_muxed
+        ? `Video + ${parseYtAudioTrackHint(opt.label) || "Audio"}`
+        : "Progressive";
+    }
+
+    return {
+      label: opt.label || `${mainLabel} (${extUpper})`,
+      mainLabel,
+      pills,
+      detail,
+      sub: sizeText || (isAudio ? "Audio" : extUpper),
+      url: primaryUrl,
+      audioUrl: opt.audio_url || "",
+      userAgent: opt.user_agent || "",
+      contentType: isAudio ? `audio/${ext === "webm" ? "webm" : "mp4"}` : "",
+      filename: `${title}.${ext}`,
+      isAudio,
+    };
+  }
+
+  function collectYouTubeGroupedItems() {
+    const videoItems = [];
+    const audioItems = [];
+    const seen = new Set();
+
+    if (Array.isArray(cachedYtOptions) && cachedYtOptions.length > 0) {
+      const title = sanitizeTitle(cachedYtTitle || doc.title, isYouTubeMusicHost() ? "audio" : "video");
+      for (const opt of sortYouTubeVideoOptions(cachedYtOptions.filter((o) => !o?.is_audio))) {
+        const key = (opt.video_url || opt.url || "") + "|" + (opt.audio_url || "");
+        if (!opt.video_url && !opt.url) continue;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const mapped = buildYouTubeFormatItem(opt, title);
+        if (mapped) videoItems.push(mapped);
+      }
+      if (videoItems.length > 0) {
+        videoItems[0].pills.push({ text: "Best", cls: "opendm-pill-best" });
+      }
+
+      for (const opt of sortYouTubeAudioOptions(cachedYtOptions.filter((o) => Boolean(o?.is_audio)))) {
+        const key = (opt.video_url || opt.url || "") + "|" + (opt.audio_url || "");
+        if (!opt.video_url && !opt.url) continue;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const mapped = buildYouTubeFormatItem(opt, title);
+        if (mapped) audioItems.push(mapped);
+      }
+      if (audioItems.length > 0) {
+        audioItems[0].pills.push({ text: "Best", cls: "opendm-pill-best" });
+      }
+    }
+
+    const footerItems = [];
+    const pageHref = win.location?.href || "";
+    const vid = extractYouTubeVideoIdFromUrl(pageHref);
+    const watchUrl = vid ? `https://www.youtube.com/watch?v=${vid}` : pageHref;
+    if (watchUrl && !seen.has(watchUrl)) {
+      seen.add(watchUrl);
+      footerItems.push({
+        label: isYouTubeMusicHost()
+          ? "Open track in OpenDM (all formats)"
+          : "Open video in OpenDM (all qualities)",
+        sub: "Direct",
+        url: watchUrl,
+        audioUrl: "",
+        userAgent: "",
+        contentType: "",
+        filename: "",
+        preferSingleVideo: true,
+      });
+    }
+
+    const plId = cachedPlaylistId || extractYouTubePlaylistIdFromUrl(pageHref);
+    if (plId) {
+      const plUrl = `https://www.youtube.com/playlist?list=${plId}`;
+      if (!seen.has(plUrl)) {
+        seen.add(plUrl);
+        footerItems.push({
+          label: "Open Playlist in OpenDM...",
+          sub: "Playlist",
+          url: plUrl,
+          audioUrl: "",
+          userAgent: "",
+          contentType: "",
+          filename: "",
+          preferSingleVideo: false,
+        });
+      }
+    }
+
+    return { videoItems, audioItems, footerItems };
+  }
+
   function orderYouTubeOptions(options) {
     if (!Array.isArray(options) || options.length === 0) return [];
-    const audioOpts = options.filter((o) => Boolean(o?.is_audio));
-    const videoOpts = options.filter((o) => !o?.is_audio);
+    const audioOpts = sortYouTubeAudioOptions(options.filter((o) => Boolean(o?.is_audio)));
+    const videoOpts = sortYouTubeVideoOptions(options.filter((o) => !o?.is_audio));
     if (isYouTubeMusicHost() || isAudioContext) {
       return [...audioOpts, ...videoOpts];
-    }
-    // On standard YouTube watch pages, keep #1 video format first while surfacing Audio Only near the top
-    if (videoOpts.length > 3 && audioOpts.length > 0) {
-      return [...videoOpts.slice(0, 3), ...audioOpts, ...videoOpts.slice(3)];
     }
     return [...videoOpts, ...audioOpts];
   }
 
   function collectCandidateItems() {
+    if (isYouTubeHost()) {
+      const { videoItems, audioItems, footerItems } = collectYouTubeGroupedItems();
+      const ordered = (isYouTubeMusicHost() || isAudioContext)
+        ? [...audioItems, ...videoItems]
+        : [...videoItems, ...audioItems];
+      return [...ordered, ...footerItems];
+    }
+
     const items = [];
     const seen = new Set();
-
-    if (isYouTubeHost()) {
-      if (Array.isArray(cachedYtOptions) && cachedYtOptions.length > 0) {
-        const title = sanitizeTitle(cachedYtTitle || doc.title, isYouTubeMusicHost() ? "audio" : "video");
-        for (const opt of orderYouTubeOptions(cachedYtOptions)) {
-          const primaryUrl = opt.video_url || opt.url;
-          if (!primaryUrl || seen.has(primaryUrl + "|" + (opt.audio_url || ""))) continue;
-          seen.add(primaryUrl + "|" + (opt.audio_url || ""));
-          const ext = String(opt.container || (opt.is_audio ? "m4a" : "mp4")).toLowerCase();
-          items.push({
-            label: opt.label || `${opt.quality || (opt.is_audio ? "Audio" : "Video")} (${ext.toUpperCase()})`,
-            sub: opt.size_str || formatBytes(opt.size) || (opt.is_audio ? "Audio" : ""),
-            url: primaryUrl,
-            audioUrl: opt.audio_url || "",
-            userAgent: opt.user_agent || "",
-            contentType: opt.is_audio ? `audio/${ext === "webm" ? "webm" : "mp4"}` : "",
-            filename: `${title}.${ext}`,
-            isAudio: Boolean(opt.is_audio),
-          });
-        }
-      }
-      // Always provide direct canonical watch-URL fallback to desktop YouTubeEngine
-      const pageHref = win.location?.href || "";
-      const vid = extractYouTubeVideoIdFromUrl(pageHref);
-      const watchUrl = vid ? `https://www.youtube.com/watch?v=${vid}` : pageHref;
-      if (watchUrl && !seen.has(watchUrl)) {
-        seen.add(watchUrl);
-        items.push({
-          label: isYouTubeMusicHost()
-            ? "Open track in OpenDM (all formats)"
-            : "Open video in OpenDM (all qualities)",
-          sub: "Direct",
-          url: watchUrl,
-          audioUrl: "",
-          userAgent: "",
-          contentType: "",
-          filename: "",
-          preferSingleVideo: true,
-        });
-      }
-
-      const plId = cachedPlaylistId || extractYouTubePlaylistIdFromUrl(pageHref);
-      if (plId) {
-        const plUrl = `https://www.youtube.com/playlist?list=${plId}`;
-        if (!seen.has(plUrl)) {
-          seen.add(plUrl);
-          items.push({
-            label: "Open Playlist in OpenDM...",
-            sub: "Playlist",
-            url: plUrl,
-            audioUrl: "",
-            userAgent: "",
-            contentType: "",
-            filename: "",
-            preferSingleVideo: false,
-          });
-        }
-      }
-      return items;
-    }
 
     // Order sniffed streams: newest first when in audio mode, with audio prioritized in audio context
     const orderedMedia = [...cachedMedia];
@@ -819,16 +1019,177 @@
     return items;
   }
 
-  function renderMenu() {
-    while (menu.firstChild) menu.removeChild(menu.firstChild);
+  function createMenuItemButton(item) {
+    const btn = doc.createElement("button");
+    btn.type = "button";
+    btn.className = "opendm-menu-item";
 
-    if (isYouTubeHost() && ytLoading) {
+    if (item.mainLabel) {
+      const left = doc.createElement("div");
+      left.className = "opendm-item-left";
+
+      const mainRow = doc.createElement("div");
+      mainRow.className = "opendm-item-main";
+
+      const titleText = doc.createElement("span");
+      titleText.textContent = item.mainLabel;
+      mainRow.appendChild(titleText);
+
+      if (Array.isArray(item.pills)) {
+        for (const p of item.pills) {
+          if (!p?.text) continue;
+          const pill = doc.createElement("span");
+          pill.className = p.cls ? `opendm-pill ${p.cls}` : "opendm-pill";
+          pill.textContent = p.text;
+          mainRow.appendChild(pill);
+        }
+      }
+
+      left.appendChild(mainRow);
+
+      if (item.detail) {
+        const det = doc.createElement("div");
+        det.className = "opendm-item-detail";
+        det.textContent = item.detail;
+        left.appendChild(det);
+      }
+
+      btn.appendChild(left);
+    } else {
+      const titleSpan = doc.createElement("span");
+      titleSpan.textContent = item.label;
+      btn.appendChild(titleSpan);
+    }
+
+    const subSpan = doc.createElement("span");
+    subSpan.className = "opendm-menu-sub";
+    subSpan.textContent = item.sub || "";
+
+    btn.appendChild(subSpan);
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      menu.style.display = "none";
+      void sendMessageAsync({
+        type: "OPENDM_DOWNLOAD",
+        url: item.url,
+        audioUrl: item.audioUrl || "",
+        userAgent: item.userAgent || "",
+        referer: item.referer || "",
+        contentType: item.contentType || "",
+        filename: item.filename || "",
+        pageUrl: win.location?.href || "",
+        pageTitle: doc.title || "",
+        preferSingleVideo: Boolean(item.preferSingleVideo),
+      }).then((resp) => {
+        if (resp && resp.status === "error") {
+          while (menu.firstChild) menu.removeChild(menu.firstChild);
+          const errRow = doc.createElement("div");
+          errRow.className = "opendm-menu-status";
+          errRow.textContent = resp.message || "Could not connect to or start OpenDM";
+          menu.appendChild(errRow);
+          menu.style.display = "block";
+        }
+      });
+    });
+    return btn;
+  }
+
+  function renderYouTubeMenu() {
+    if (ytLoading) {
       const st = doc.createElement("div");
       st.className = "opendm-menu-status";
       st.textContent = isAudioContext
         ? "Loading audio & video formats from OpenDM..."
-        : "Loading video qualities from OpenDM...";
+        : "Loading video & audio formats from OpenDM...";
       menu.appendChild(st);
+    }
+
+    const { videoItems, audioItems, footerItems } = collectYouTubeGroupedItems();
+
+    if (activeYtTab === "video" && videoItems.length === 0 && audioItems.length > 0) {
+      activeYtTab = "audio";
+    } else if (activeYtTab === "audio" && audioItems.length === 0 && videoItems.length > 0) {
+      activeYtTab = "video";
+    }
+
+    if (cachedYtTitle) {
+      const hdr = doc.createElement("div");
+      hdr.className = "opendm-yt-header";
+      hdr.textContent = sanitizeTitle(cachedYtTitle, "YouTube");
+      menu.appendChild(hdr);
+    }
+
+    const tabsBar = doc.createElement("div");
+    tabsBar.className = "opendm-yt-tabs";
+    tabsBar.setAttribute("role", "tablist");
+
+    const buildTabBtn = (tabKey, text, count) => {
+      const tBtn = doc.createElement("button");
+      tBtn.type = "button";
+      tBtn.className = activeYtTab === tabKey ? "opendm-yt-tab active" : "opendm-yt-tab";
+      tBtn.setAttribute("role", "tab");
+      tBtn.setAttribute("data-yt-tab", tabKey);
+      tBtn.setAttribute("aria-selected", activeYtTab === tabKey ? "true" : "false");
+
+      const lblSpan = doc.createElement("span");
+      lblSpan.textContent = text;
+      const cntSpan = doc.createElement("span");
+      cntSpan.className = "opendm-yt-tab-count";
+      cntSpan.textContent = String(count);
+
+      tBtn.appendChild(lblSpan);
+      tBtn.appendChild(cntSpan);
+      tBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (activeYtTab !== tabKey) {
+          activeYtTab = tabKey;
+          renderMenu();
+        }
+      });
+      return tBtn;
+    };
+
+    tabsBar.appendChild(buildTabBtn("video", "Video", videoItems.length));
+    tabsBar.appendChild(buildTabBtn("audio", "Audio Only", audioItems.length));
+    menu.appendChild(tabsBar);
+
+    const listBox = doc.createElement("div");
+    listBox.className = "opendm-yt-list";
+
+    const activeItems = activeYtTab === "audio" ? audioItems : videoItems;
+    if (activeItems.length === 0) {
+      if (!ytLoading) {
+        const empty = doc.createElement("div");
+        empty.className = "opendm-menu-status";
+        empty.textContent =
+          activeYtTab === "audio"
+            ? "No audio-only formats available for this video."
+            : "No video formats available for this item.";
+        listBox.appendChild(empty);
+      }
+    } else {
+      for (const item of activeItems) {
+        listBox.appendChild(createMenuItemButton(item));
+      }
+    }
+    menu.appendChild(listBox);
+
+    if (footerItems.length > 0) {
+      const footer = doc.createElement("div");
+      footer.className = "opendm-menu-footer";
+      for (const item of footerItems) {
+        footer.appendChild(createMenuItemButton(item));
+      }
+      menu.appendChild(footer);
+    }
+  }
+
+  function renderMenu() {
+    while (menu.firstChild) menu.removeChild(menu.firstChild);
+
+    if (isYouTubeHost()) {
+      renderYouTubeMenu();
+      return;
     }
 
     const items = collectCandidateItems();
@@ -843,45 +1204,7 @@
     }
 
     for (const item of items) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "opendm-menu-item";
-
-      const titleSpan = doc.createElement("span");
-      titleSpan.textContent = item.label;
-
-      const subSpan = doc.createElement("span");
-      subSpan.className = "opendm-menu-sub";
-      subSpan.textContent = item.sub || "";
-
-      btn.appendChild(titleSpan);
-      btn.appendChild(subSpan);
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        menu.style.display = "none";
-        void sendMessageAsync({
-          type: "OPENDM_DOWNLOAD",
-          url: item.url,
-          audioUrl: item.audioUrl || "",
-          userAgent: item.userAgent || "",
-          referer: item.referer || "",
-          contentType: item.contentType || "",
-          filename: item.filename || "",
-          pageUrl: win.location?.href || "",
-          pageTitle: doc.title || "",
-          preferSingleVideo: Boolean(item.preferSingleVideo),
-        }).then((resp) => {
-          if (resp && resp.status === "error") {
-            while (menu.firstChild) menu.removeChild(menu.firstChild);
-            const errRow = doc.createElement("div");
-            errRow.className = "opendm-menu-status";
-            errRow.textContent = resp.message || "Could not connect to or start OpenDM";
-            menu.appendChild(errRow);
-            menu.style.display = "block";
-          }
-        });
-      });
-      menu.appendChild(btn);
+      menu.appendChild(createMenuItemButton(item));
     }
   }
 
@@ -1139,6 +1462,7 @@
       cachedYtOptions = null;
       cachedYtTitle = "";
       lastYtUrl = "";
+      activeYtTab = isYouTubeMusicHost() ? "audio" : "video";
       cachedPlaylistId = extractYouTubePlaylistIdFromUrl(lastObservedHref);
     }
     void refreshPanelState();

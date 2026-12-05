@@ -118,15 +118,41 @@ let mockMedia = [
 ];
 let mockYtOptions = [
   {
+    label: "720p (MP4) [Video + 128k Audio] - 24 MB",
+    quality: "720p",
+    fps: 30,
+    container: "mp4",
+    video_url: "https://rr1.googlevideo.com/videoplayback?itag=136",
+    audio_url: "https://rr1.googlevideo.com/videoplayback?itag=140",
+    user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19",
+    size: 24000000,
+    size_str: "24 MB",
+    is_audio: false,
+    is_muxed: true,
+  },
+  {
     label: "1080p (MP4) [Video + 128k Audio] - 42 MB",
     quality: "1080p",
+    fps: 60,
     container: "mp4",
     video_url: "https://rr1.googlevideo.com/videoplayback?itag=137",
     audio_url: "https://rr1.googlevideo.com/videoplayback?itag=140",
     user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19",
+    size: 42000000,
     size_str: "42 MB",
     is_audio: false,
     is_muxed: true,
+  },
+  {
+    label: "Audio Only - WEBM (64 kbps) - 1.9 MB",
+    quality: "64 kbps",
+    container: "WEBM",
+    url: "https://rr1.googlevideo.com/videoplayback?itag=249&mime=audio%2Fwebm",
+    user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19",
+    size: 1900000,
+    size_str: "1.9 MB",
+    is_audio: true,
+    is_muxed: false,
   },
   {
     label: "Audio Only - M4A (128 kbps) - 3.8 MB",
@@ -134,6 +160,7 @@ let mockYtOptions = [
     container: "M4A",
     url: "https://rr1.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4",
     user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19",
+    size: 3800000,
     size_str: "3.8 MB",
     is_audio: true,
     is_muxed: false,
@@ -240,30 +267,62 @@ setTimeout(() => {
   setTimeout(() => {
     const ytReq = sentMessages.find((m) => m.type === "OPENDM_EXTRACT_YOUTUBE");
     assert(ytReq && ytReq.url.includes("watch?v=dQw4w9WgXcQ"), "YouTube bar click must invoke OPENDM_EXTRACT_YOUTUBE");
-    const itemsText = menu.children.map((c) => c.children[0]?.textContent || "");
-    assert(itemsText.some((t) => t.includes("1080p")), "YouTube menu must display extracted format");
-    assert(itemsText.some((t) => t.includes("Open video in OpenDM")), "YouTube menu must include direct fallback");
-    assert(itemsText.some((t) => t.includes("Open Playlist in OpenDM")), "YouTube menu must include playlist trigger when list= present");
 
-    const plBtn = menu.children.find((c) => (c.children[0]?.textContent || "").includes("Open Playlist in OpenDM"));
+    const collectText = (node) => {
+      let s = node.textContent || "";
+      for (const c of node.children || []) s += " " + collectText(c);
+      return s.trim();
+    };
+
+    const tabsBar = menu.children.find((c) => c.className === "opendm-yt-tabs");
+    const listBox = menu.children.find((c) => c.className === "opendm-yt-list");
+    const footerBox = menu.children.find((c) => c.className === "opendm-menu-footer");
+    assert(tabsBar && listBox && footerBox, "YouTube menu must contain tabs, format list, and footer sections");
+
+    const videoTabBtn = tabsBar.children.find((c) => c.attributes["data-yt-tab"] === "video");
+    const audioTabBtn = tabsBar.children.find((c) => c.attributes["data-yt-tab"] === "audio");
+    assert(videoTabBtn && audioTabBtn, "YouTube menu must provide separate Video and Audio Only tabs");
+    assert(videoTabBtn.className.includes("active"), "Video tab must be active by default on YouTube watch pages");
+    assert.strictEqual(listBox.children.length, 2, "Video tab must show only the 2 video formats");
+    assert(collectText(listBox.children[0]).includes("1080p"), "Highest resolution (1080p) must be sorted first in Video tab");
+    assert(!listBox.children.some((c) => collectText(c).includes("128 kbps")), "Video tab must not mix Audio Only items");
+
+    // Switch to Audio Only tab and verify only audio formats render (highest bitrate first)
+    audioTabBtn.dispatch("click", { stopPropagation: () => {} });
+    const updatedTabs = menu.children.find((c) => c.className === "opendm-yt-tabs");
+    const updatedList = menu.children.find((c) => c.className === "opendm-yt-list");
+    const activeAudioTab = updatedTabs.children.find((c) => c.attributes["data-yt-tab"] === "audio");
+    assert(activeAudioTab.className.includes("active"), "Clicking Audio Only tab must activate it");
+    assert.strictEqual(updatedList.children.length, 2, "Audio Only tab must show only the 2 audio formats");
+    assert(collectText(updatedList.children[0]).includes("128 kbps"), "Highest audio bitrate must be sorted first in Audio Only tab");
+    assert(!updatedList.children.some((c) => collectText(c).includes("1080p")), "Audio Only tab must not mix Video items");
+
+    // Switch back to Video tab and test format + footer actions
+    updatedTabs.children.find((c) => c.attributes["data-yt-tab"] === "video").dispatch("click", { stopPropagation: () => {} });
+    const videoListAgain = menu.children.find((c) => c.className === "opendm-yt-list");
+    const footerNow = menu.children.find((c) => c.className === "opendm-menu-footer");
+
+    const plBtn = footerNow.children.find((c) => collectText(c).includes("Open Playlist in OpenDM"));
+    assert(plBtn, "YouTube footer must include playlist trigger when list= present");
     plBtn.dispatch("click", { stopPropagation: () => {} });
     const plDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
     assert(plDl && plDl.url === "https://www.youtube.com/playlist?list=PLTestPlaylist123" && plDl.preferSingleVideo === false,
       "Clicking playlist item must send canonical playlist URL with preferSingleVideo=false");
 
-    const directBtn = menu.children.find((c) => (c.children[0]?.textContent || "").includes("Open video in OpenDM"));
+    const directBtn = footerNow.children.find((c) => collectText(c).includes("Open video in OpenDM"));
+    assert(directBtn, "YouTube footer must include direct fallback");
     directBtn.dispatch("click", { stopPropagation: () => {} });
     const directDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
     assert(directDl && directDl.url === "https://www.youtube.com/watch?v=dQw4w9WgXcQ" && directDl.preferSingleVideo === true,
       "Direct fallback must canonicalize to single watch URL with preferSingleVideo=true");
 
-    menu.children[0].dispatch("click", { stopPropagation: () => {} });
+    videoListAgain.children[0].dispatch("click", { stopPropagation: () => {} });
     const ytDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
     assert(ytDl && ytDl.audioUrl && ytDl.audioUrl.includes("itag=140"), "Muxed YT option must pass clean separate audioUrl");
     assert(ytDl.userAgent && ytDl.userAgent.includes("youtube.vr"), "YT option must preserve extracted InnerTube userAgent");
-    console.log("[PASS] YouTube native extraction dropdown, dual-stream & playlist dispatch verified");
+    console.log("[PASS] YouTube Video & Audio Only tabs, sorting, dual-stream & playlist dispatch verified");
 
-    // YouTube Music automatic audio panel & audio-first ordering test
+    // YouTube Music automatic audio panel & Audio Only tab default test
     mockWin.location.hostname = "music.youtube.com";
     mockWin.location.href = "https://music.youtube.com/watch?v=abcDEF98765";
     mockDoc.title = "Synthwave Track - YouTube Music";
@@ -275,14 +334,18 @@ setTimeout(() => {
       assert.strictEqual(labelNode.textContent, "Download this audio", "YouTube Music panel must display 'Download this audio'");
       menu.style.display = "none";
       bar.dispatch("click", { stopPropagation: () => {} });
+      const ytmTabs = menu.children.find((c) => c.className === "opendm-yt-tabs");
+      const ytmList = menu.children.find((c) => c.className === "opendm-yt-list");
+      const ytmAudioTab = ytmTabs.children.find((c) => c.attributes["data-yt-tab"] === "audio");
+      assert(ytmAudioTab.className.includes("active"), "YouTube Music dropdown must default to Audio Only tab");
       assert(
-        (menu.children[0]?.children[0]?.textContent || "").includes("Audio Only"),
-        "YouTube Music dropdown must rank Audio Only format first"
+        collectText(ytmList.children[0]).includes("128 kbps") && collectText(ytmList.children[0]).includes("M4A"),
+        "YouTube Music Audio Only tab must rank best M4A format first"
       );
-      menu.children[0].dispatch("click", { stopPropagation: () => {} });
+      ytmList.children[0].dispatch("click", { stopPropagation: () => {} });
       const ytmDl = sentMessages.filter((m) => m.type === "OPENDM_DOWNLOAD").pop();
       assert(ytmDl && ytmDl.filename.endsWith(".m4a"), "YouTube Music audio download must use lowercase .m4a filename");
-      console.log("[PASS] YouTube Music automatic audio panel & audio-first ordering verified");
+      console.log("[PASS] YouTube Music automatic audio panel & Audio Only tab verified");
 
       // Non-YouTube compact <audio controls> hover (< 80px height) & page-level docked audio stream test
       mockWin.location.hostname = "soundcloud.example.com";

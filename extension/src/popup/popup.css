@@ -18,7 +18,7 @@
 
 body {
   margin: 0;
-  width: 340px;
+  width: 370px;
   padding: 12px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-size: 13px;
@@ -132,12 +132,74 @@ body {
   margin: 0 0 8px;
 }
 
+.yt-video-title {
+  margin: -2px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yt-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.yt-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.yt-tab:hover:not(.active) {
+  color: var(--text);
+  background: rgba(148, 163, 184, 0.1);
+}
+
+.yt-tab.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.yt-tab-count {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.45);
+  color: inherit;
+}
+
+.yt-tab.active .yt-tab-count {
+  background: rgba(15, 23, 42, 0.3);
+  color: #fff;
+}
+
 .media-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 210px;
+  max-height: 250px;
   overflow-y: auto;
+  padding-right: 2px;
 }
 
 .media-item {
@@ -145,15 +207,26 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 9px;
   background: rgba(15, 23, 42, 0.65);
   border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 6px;
 }
 
+.media-item:hover {
+  border-color: rgba(14, 165, 233, 0.45);
+}
+
 .media-meta {
   min-width: 0;
   flex: 1;
+}
+
+.media-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 .media-title {
@@ -164,9 +237,34 @@ body {
   text-overflow: ellipsis;
 }
 
+.fmt-pill {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  letter-spacing: 0.02em;
+}
+
+.fmt-pill-fps {
+  background: rgba(14, 165, 233, 0.18);
+  color: #7dd3fc;
+}
+
+.fmt-pill-best {
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+
 .media-sub {
+  margin-top: 2px;
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .empty-note {

@@ -4,6 +4,11 @@ import { formatBytes } from "../shared/filter_rules.js";
 const el = (id) => document.getElementById(id);
 
 let currentState = null;
+let activeYtTab = "video";
+let ytVideoItems = [];
+let ytAudioItems = [];
+let ytVideoTitle = "";
+let ytFormatsLoaded = false;
 
 function sendBg(msg) {
   return ext.runtime.sendMessage(msg);
@@ -47,22 +52,78 @@ function renderHostStatus(hostStatus) {
   }
 }
 
-function createMediaRow({ title, subtitle, onDownload }) {
+function parseResolutionNumber(opt) {
+  const m = String(opt?.quality || opt?.label || "").match(/(\d{3,4})p/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function parseBitrateNumber(opt) {
+  const m = String(opt?.quality || opt?.label || "").match(/(\d+(?:\.\d+)?)\s*k/i);
+  return m ? parseFloat(m[1]) : 0;
+}
+
+function parseAudioHintFromLabel(label) {
+  const m = String(label || "").match(/\[Video\s*\+\s*([^\]]+)\]/i);
+  return m ? m[1].trim() : "";
+}
+
+function sortVideoOptions(options) {
+  return [...options].sort((a, b) => {
+    const resDiff = parseResolutionNumber(b) - parseResolutionNumber(a);
+    if (resDiff !== 0) return resDiff;
+    const fpsDiff = (Number(b.fps) || 0) - (Number(a.fps) || 0);
+    if (fpsDiff !== 0) return fpsDiff;
+    const muxDiff = (b.is_muxed ? 1 : 0) - (a.is_muxed ? 1 : 0);
+    if (muxDiff !== 0) return muxDiff;
+    const aMp4 = String(a.container || "").toUpperCase() === "MP4" ? 1 : 0;
+    const bMp4 = String(b.container || "").toUpperCase() === "MP4" ? 1 : 0;
+    if (bMp4 !== aMp4) return bMp4 - aMp4;
+    return (Number(b.size) || 0) - (Number(a.size) || 0);
+  });
+}
+
+function sortAudioOptions(options) {
+  return [...options].sort((a, b) => {
+    const brDiff = parseBitrateNumber(b) - parseBitrateNumber(a);
+    if (brDiff !== 0) return brDiff;
+    const aM4a = String(a.container || "").toUpperCase() === "M4A" ? 1 : 0;
+    const bM4a = String(b.container || "").toUpperCase() === "M4A" ? 1 : 0;
+    if (bM4a !== aM4a) return bM4a - aM4a;
+    return (Number(b.size) || 0) - (Number(a.size) || 0);
+  });
+}
+
+function buildPill(text, extraClass = "") {
+  const pill = document.createElement("span");
+  pill.className = extraClass ? `fmt-pill ${extraClass}` : "fmt-pill";
+  pill.textContent = text;
+  return pill;
+}
+
+function createMediaRow({ title, pills = [], subtitle, onDownload }) {
   const row = document.createElement("div");
   row.className = "media-item";
 
   const meta = document.createElement("div");
   meta.className = "media-meta";
 
+  const titleRow = document.createElement("div");
+  titleRow.className = "media-title-row";
+
   const t = document.createElement("div");
   t.className = "media-title";
   t.textContent = title;
+  titleRow.appendChild(t);
+
+  for (const p of pills) {
+    if (p?.text) titleRow.appendChild(buildPill(p.text, p.cls || ""));
+  }
 
   const sub = document.createElement("div");
   sub.className = "media-sub";
   sub.textContent = subtitle;
 
-  meta.appendChild(t);
+  meta.appendChild(titleRow);
   meta.appendChild(sub);
 
   const btn = document.createElement("button");
@@ -76,22 +137,143 @@ function createMediaRow({ title, subtitle, onDownload }) {
   return row;
 }
 
-function renderMediaList(items, isYouTube) {
+async function dispatchDownload(item) {
+  const isAudio = Boolean(item.isAudio || item.is_audio);
+  showFeedback("Sending to OpenDM...");
+  const resp = await sendBg({
+    type: "OPENDM_DOWNLOAD",
+    url: item.video_url || item.url,
+    audioUrl: item.audio_url || "",
+    userAgent: item.user_agent || "",
+    contentType: item.contentType || (isAudio ? `audio/${item.ext === "webm" ? "webm" : "mp4"}` : ""),
+    filename: item.suggestedFilename || item.filename || "",
+    pageUrl: currentState?.tabUrl || "",
+    pageTitle: currentState?.pageTitle || "",
+    referer: item.referer || currentState?.tabUrl || "",
+    preferSingleVideo: Boolean(currentState?.isYouTube && !item.isPlaylist),
+  });
+  showFeedback(resp?.status === "error" ? resp.message || "Transfer failed" : "Sent to OpenDM");
+}
+
+function updateYouTubeTabUI() {
+  const tabsBar = el("yt-tabs");
+  const titleEl = el("yt-video-title");
+  const btnVideo = el("tab-yt-video");
+  const btnAudio = el("tab-yt-audio");
+
+  if (!currentState?.isYouTube || currentState?.isYouTubePurePlaylist) {
+    tabsBar.classList.add("hidden");
+    titleEl.classList.add("hidden");
+    return;
+  }
+
+  el("tab-yt-video-count").textContent = String(ytVideoItems.length);
+  el("tab-yt-audio-count").textContent = String(ytAudioItems.length);
+
+  if (ytVideoTitle) {
+    titleEl.textContent = ytVideoTitle;
+    titleEl.classList.remove("hidden");
+  } else {
+    titleEl.classList.add("hidden");
+  }
+
+  tabsBar.classList.remove("hidden");
+
+  const isVideo = activeYtTab === "video";
+  btnVideo.classList.toggle("active", isVideo);
+  btnAudio.classList.toggle("active", !isVideo);
+  btnVideo.setAttribute("aria-selected", isVideo ? "true" : "false");
+  btnAudio.setAttribute("aria-selected", !isVideo ? "true" : "false");
+}
+
+function renderYouTubeList() {
   const list = el("media-list");
   list.replaceChildren();
+  el("btn-fetch-yt").classList.remove("hidden");
+  el("media-heading").textContent = "YouTube Formats";
+  updateYouTubeTabUI();
 
-  if (isYouTube) {
-    el("btn-fetch-yt").classList.remove("hidden");
-  } else {
-    el("btn-fetch-yt").classList.add("hidden");
+  const items = activeYtTab === "audio" ? ytAudioItems : ytVideoItems;
+
+  if (!ytFormatsLoaded && items.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-note";
+    empty.textContent = "Click 'Fetch Formats' above or open the OpenDM overlay button on the video player.";
+    list.appendChild(empty);
+    return;
   }
+
+  if (items.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-note";
+    empty.textContent =
+      activeYtTab === "audio"
+        ? "No audio-only formats were returned for this video."
+        : "No video formats were returned for this item.";
+    list.appendChild(empty);
+    return;
+  }
+
+  items.forEach((item, index) => {
+    const isAudio = Boolean(item.is_audio);
+    const extUpper = String(item.container || (isAudio ? "M4A" : "MP4")).toUpperCase();
+    const sizeText = item.size_str || formatBytes(item.size);
+    const pills = [];
+
+    if (isAudio) {
+      const bitrateText = item.quality || "Audio";
+      pills.push({ text: extUpper });
+      if (index === 0) pills.push({ text: "Best", cls: "fmt-pill-best" });
+      const subtitle = ["Audio Only", sizeText].filter(Boolean).join(" • ") || "Audio stream";
+      list.appendChild(
+        createMediaRow({
+          title: bitrateText,
+          pills,
+          subtitle,
+          onDownload: () => dispatchDownload(item),
+        })
+      );
+    } else {
+      const qualityText = item.quality || "Video";
+      const fps = Number(item.fps) || 0;
+      if (fps > 30) pills.push({ text: `${fps}fps`, cls: "fmt-pill-fps" });
+      pills.push({ text: extUpper });
+      if (index === 0) pills.push({ text: "Best", cls: "fmt-pill-best" });
+
+      const streamDetail = item.is_muxed
+        ? `Video + ${parseAudioHintFromLabel(item.label) || "Audio"}`
+        : "Progressive";
+      const subtitle = [sizeText, streamDetail].filter(Boolean).join(" • ");
+
+      list.appendChild(
+        createMediaRow({
+          title: qualityText,
+          pills,
+          subtitle,
+          onDownload: () => dispatchDownload(item),
+        })
+      );
+    }
+  });
+}
+
+function renderMediaList(items, isYouTube) {
+  if (isYouTube) {
+    renderYouTubeList();
+    return;
+  }
+
+  const list = el("media-list");
+  list.replaceChildren();
+  el("btn-fetch-yt").classList.add("hidden");
+  el("yt-tabs").classList.add("hidden");
+  el("yt-video-title").classList.add("hidden");
+  el("media-heading").textContent = "Media on this page";
 
   if (!Array.isArray(items) || items.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-note";
-    empty.textContent = isYouTube
-      ? "Click 'Fetch Formats' above or open the OpenDM overlay button on the video player."
-      : "No downloadable streams detected on this tab yet.";
+    empty.textContent = "No downloadable streams detected on this tab yet.";
     list.appendChild(empty);
     return;
   }
@@ -99,34 +281,21 @@ function renderMediaList(items, isYouTube) {
   for (const item of items) {
     const isAudio = Boolean(item.isAudio || item.is_audio);
     const defaultExt = isAudio ? "MP3" : "MP4";
+    const extUpper = (item.ext || defaultExt).toUpperCase();
     const label =
       item.label ||
       item.filename ||
-      `${(item.ext || defaultExt).toUpperCase()} ${isAudio ? "Audio" : "Stream"}`;
+      `${extUpper} ${isAudio ? "Audio" : "Stream"}`;
     const sizeText = item.size_str || formatBytes(item.size);
     const subtitle =
-      [isAudio ? "Audio" : "", item.ext?.toUpperCase(), sizeText].filter(Boolean).join(" • ") ||
+      [isAudio ? "Audio" : "", sizeText].filter(Boolean).join(" • ") ||
       "Detected stream";
     list.appendChild(
       createMediaRow({
         title: label,
+        pills: [{ text: extUpper }],
         subtitle,
-        onDownload: async () => {
-          showFeedback("Sending to OpenDM...");
-          const resp = await sendBg({
-            type: "OPENDM_DOWNLOAD",
-            url: item.video_url || item.url,
-            audioUrl: item.audio_url || "",
-            userAgent: item.user_agent || "",
-            contentType: item.contentType || (isAudio ? `audio/${item.ext === "webm" ? "webm" : "mp4"}` : ""),
-            filename: item.suggestedFilename || item.filename || "",
-            pageUrl: currentState?.tabUrl || "",
-            pageTitle: currentState?.pageTitle || "",
-            referer: item.referer || currentState?.tabUrl || "",
-            preferSingleVideo: Boolean(currentState?.isYouTube && !item.isPlaylist),
-          });
-          showFeedback(resp?.status === "error" ? resp.message || "Transfer failed" : "Sent to OpenDM");
-        },
+        onDownload: () => dispatchDownload(item),
       })
     );
   }
@@ -145,23 +314,28 @@ async function fetchYouTubeFormats() {
     });
     if (res?.status === "ok" && Array.isArray(res.options)) {
       const title = res.title || currentState.pageTitle || "video";
-      const isYtMusic = (currentState.hostname || "").toLowerCase() === "music.youtube.com";
-      const audioOpts = res.options.filter((o) => Boolean(o?.is_audio));
-      const videoOpts = res.options.filter((o) => !o?.is_audio);
-      const ordered = isYtMusic
-        ? [...audioOpts, ...videoOpts]
-        : videoOpts.length > 3 && audioOpts.length > 0
-          ? [...videoOpts.slice(0, 3), ...audioOpts, ...videoOpts.slice(3)]
-          : [...videoOpts, ...audioOpts];
-      const mapped = ordered.map((opt) => {
+      ytVideoTitle = title;
+      ytFormatsLoaded = true;
+
+      const mapOption = (opt) => {
         const ext = String(opt.container || (opt.is_audio ? "m4a" : "mp4")).toLowerCase();
         return {
           ...opt,
           ext,
           suggestedFilename: `${title}.${ext}`,
         };
-      });
-      renderMediaList(mapped, true);
+      };
+
+      ytVideoItems = sortVideoOptions(res.options.filter((o) => !o?.is_audio)).map(mapOption);
+      ytAudioItems = sortAudioOptions(res.options.filter((o) => Boolean(o?.is_audio))).map(mapOption);
+
+      if (activeYtTab === "video" && ytVideoItems.length === 0 && ytAudioItems.length > 0) {
+        activeYtTab = "audio";
+      } else if (activeYtTab === "audio" && ytAudioItems.length === 0 && ytVideoItems.length > 0) {
+        activeYtTab = "video";
+      }
+
+      renderYouTubeList();
     } else {
       showFeedback(res?.message || "Could not extract YouTube formats");
     }
@@ -194,6 +368,9 @@ async function init() {
     el("yt-playlist-id").textContent = currentState.playlistId || "";
   }
 
+  const isYtMusic = (currentState.hostname || "").toLowerCase() === "music.youtube.com";
+  activeYtTab = isYtMusic ? "audio" : "video";
+
   if (currentState.isYouTubePurePlaylist) {
     el("media-card").classList.add("hidden");
   } else {
@@ -202,6 +379,21 @@ async function init() {
       void fetchYouTubeFormats();
     }
   }
+
+  const switchTab = (tab) => {
+    if (activeYtTab === tab) return;
+    activeYtTab = tab;
+    renderYouTubeList();
+  };
+  el("tab-yt-video").addEventListener("click", () => switchTab("video"));
+  el("tab-yt-audio").addEventListener("click", () => switchTab("audio"));
+  el("yt-tabs").addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      switchTab(activeYtTab === "video" ? "audio" : "video");
+      el(activeYtTab === "video" ? "tab-yt-video" : "tab-yt-audio").focus();
+    }
+  });
 
   el("chk-enabled").addEventListener("change", async (e) => {
     await sendBg({ type: "OPENDM_UPDATE_SETTINGS", patch: { enabled: e.target.checked } });

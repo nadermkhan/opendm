@@ -59,6 +59,17 @@
       <h2 id="media-heading">Media on this page</h2>
       <button id="btn-fetch-yt" class="btn btn-primary btn-xs hidden" type="button">Fetch Formats</button>
     </div>
+    <p id="yt-video-title" class="yt-video-title hidden"></p>
+    <div id="yt-tabs" class="yt-tabs hidden" role="tablist" aria-label="YouTube format categories">
+      <button id="tab-yt-video" class="yt-tab active" type="button" role="tab" aria-selected="true" data-tab="video">
+        <span>Video</span>
+        <span id="tab-yt-video-count" class="yt-tab-count">0</span>
+      </button>
+      <button id="tab-yt-audio" class="yt-tab" type="button" role="tab" aria-selected="false" data-tab="audio">
+        <span>Audio Only</span>
+        <span id="tab-yt-audio-count" class="yt-tab-count">0</span>
+      </button>
+    </div>
     <div id="media-list" class="media-list">
       <p class="empty-note">No downloadable streams detected on this tab yet.</p>
     </div>
