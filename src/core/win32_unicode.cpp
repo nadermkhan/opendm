@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <iomanip>
 #include <sstream>
 #include <thread>
@@ -1049,6 +1050,71 @@ std::string format_eta(int64_t eta_sec) {
         ss << secs << "s";
     }
     return ss.str();
+}
+
+namespace {
+bool to_local_tm(int64_t epoch_sec, std::tm& out_tm) {
+    if (epoch_sec <= 0) return false;
+    std::time_t tt = static_cast<std::time_t>(epoch_sec);
+#ifdef _WIN32
+    return localtime_s(&out_tm, &tt) == 0;
+#else
+    return localtime_r(&tt, &out_tm) != nullptr;
+#endif
+}
+} // namespace
+
+std::string format_date_added(int64_t epoch_sec) {
+    std::tm target_tm{};
+    if (!to_local_tm(epoch_sec, target_tm)) {
+        return "-";
+    }
+
+    std::time_t now_tt = std::time(nullptr);
+    std::tm now_tm{};
+#ifdef _WIN32
+    bool have_now = (localtime_s(&now_tm, &now_tt) == 0);
+#else
+    bool have_now = (localtime_r(&now_tt, &now_tm) != nullptr);
+#endif
+
+    char time_buf[16]{};
+    std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", target_tm.tm_hour, target_tm.tm_min);
+
+    if (have_now) {
+        if (target_tm.tm_year == now_tm.tm_year && target_tm.tm_yday == now_tm.tm_yday) {
+            return std::string("Today, ") + time_buf;
+        }
+        std::tm yest_tm = now_tm;
+        yest_tm.tm_mday -= 1;
+        yest_tm.tm_hour = 12;
+        yest_tm.tm_min = 0;
+        yest_tm.tm_sec = 0;
+        yest_tm.tm_isdst = -1;
+        if (std::mktime(&yest_tm) != static_cast<std::time_t>(-1)) {
+            if (target_tm.tm_year == yest_tm.tm_year && target_tm.tm_yday == yest_tm.tm_yday) {
+                return std::string("Yesterday, ") + time_buf;
+            }
+        }
+    }
+
+    char date_buf[32]{};
+    std::snprintf(date_buf, sizeof(date_buf), "%04d-%02d-%02d %02d:%02d",
+                  target_tm.tm_year + 1900, target_tm.tm_mon + 1, target_tm.tm_mday,
+                  target_tm.tm_hour, target_tm.tm_min);
+    return date_buf;
+}
+
+std::string format_full_timestamp(int64_t epoch_sec) {
+    std::tm target_tm{};
+    if (!to_local_tm(epoch_sec, target_tm)) {
+        return "Unknown";
+    }
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d",
+                  target_tm.tm_year + 1900, target_tm.tm_mon + 1, target_tm.tm_mday,
+                  target_tm.tm_hour, target_tm.tm_min, target_tm.tm_sec);
+    return buf;
 }
 
 } // namespace sys

@@ -11,12 +11,14 @@ enum class DownloadInfoAction {
     START_NOW,
     DOWNLOAD_LATER,
     CANCEL,
-    ZIP_PREVIEW
+    ZIP_PREVIEW,
+    RESUME_EXISTING
 };
 
 struct DownloadInfoResult {
     DownloadInfoAction action{DownloadInfoAction::CANCEL};
     DownloadPromptInfo info;
+    std::string existing_session_id;
 };
 
 class Win32DownloadInfoDialog {

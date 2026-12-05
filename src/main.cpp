@@ -248,6 +248,7 @@ int main(int argc, char* argv[]) {
                     : opendm::DownloadSession::sanitize_filename(opendm::DownloadSession::url_decode(item.filename));
                 std::string dest_file = opendm::sys::path_to_utf8(
                     opendm::sys::path_from_utf8(dest_dir) / opendm::sys::path_from_utf8(item_fn));
+                dest_file = opendm::QueueManager::instance().make_unique_destination_path(dest_file);
                 static std::atomic<uint64_t> counter{1};
                 std::string id = "import_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter.fetch_add(1));
                 auto s = std::make_shared<opendm::DownloadSession>(id, item.url, dest_file);

@@ -293,6 +293,7 @@ void Win32MainWindow::setup_menubar() {
     HMENU hFile = CreatePopupMenu();
     AppendMenuW(hFile, MF_STRING, IDM_FILE_RESUME, L"Resume Download");
     AppendMenuW(hFile, MF_STRING, IDM_FILE_STOP, L"Stop Download");
+    AppendMenuW(hFile, MF_STRING, IDM_FILE_REDOWNLOAD, L"Redownload");
     AppendMenuW(hFile, MF_STRING, IDM_FILE_DELETE, L"Remove Selected\tDel");
     AppendMenuW(hFile, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hFile, MF_STRING, IDM_FILE_OPEN, L"Open");
@@ -720,7 +721,7 @@ void Win32MainWindow::refresh_downloads_list() {
 
         std::wstring weta = utf8_to_wide(format_eta(prog.eta_seconds));
         std::wstring wspd = utf8_to_wide(format_speed(prog.speed_bytes_per_sec));
-        std::wstring wdate = L"Today";
+        std::wstring wdate = utf8_to_wide(sys::format_date_added(s->get_added_at()));
         std::wstring wdom = utf8_to_wide(get_url_domain(s->get_url()));
 
         // Cached file icon by extension to avoid GDI leak
@@ -1117,6 +1118,7 @@ void Win32MainWindow::add_download_url(const std::string& url, const std::string
                 ? QueueManager::instance().get_default_save_dir()
                 : sys::get_downloads_dir_utf8());
         std::string dest = sys::path_to_utf8(sys::path_from_utf8(base_dir) / sys::path_from_utf8(fn));
+        dest = QueueManager::instance().make_unique_destination_path(dest);
         static std::atomic<uint64_t> counter{1};
         std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter.fetch_add(1));
         auto s = std::make_shared<DownloadSession>(id, url, dest);
@@ -1303,6 +1305,24 @@ void Win32MainWindow::prompt_download(const DownloadPromptInfo& info) {
             }
             continue;
         }
+        if (res.action == DownloadInfoAction::RESUME_EXISTING) {
+            auto existing = QueueManager::instance().find_session(res.existing_session_id);
+            if (existing) {
+                auto est = existing->get_status();
+                if (est == SessionStatus::PAUSED) {
+                    existing->resume();
+                } else if (est == SessionStatus::IDLE || est == SessionStatus::ERROR) {
+                    existing->start();
+                }
+                show_progress_dialog(existing);
+                refresh_downloads_list();
+            }
+            while (!prompt_queue_.empty()) {
+                local_batch.push_back(std::move(prompt_queue_.front()));
+                prompt_queue_.pop_front();
+            }
+            continue;
+        }
 
         std::error_code ec;
         fs::create_directories(sys::path_from_utf8(res.info.save_as_path).parent_path(), ec);
@@ -1311,6 +1331,9 @@ void Win32MainWindow::prompt_download(const DownloadPromptInfo& info) {
         std::string sess_id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter.fetch_add(1));
         auto session = std::make_shared<DownloadSession>(sess_id, res.info.url, res.info.save_as_path);
         session->set_category(res.info.category);
+        if (!res.info.filename.empty() && res.info.filename != "download.bin") {
+            session->set_custom_filename(res.info.filename);
+        }
         if (!res.info.username.empty()) {
             session->set_credentials(res.info.username, res.info.password);
         }
@@ -1379,6 +1402,15 @@ void Win32MainWindow::on_stop() {
         s->pause();
         refresh_downloads_list();
     }
+}
+
+void Win32MainWindow::on_redownload() {
+    auto s = get_selected_session();
+    if (!s) return;
+    if (s->redownload()) {
+        show_progress_dialog(s);
+    }
+    refresh_downloads_list();
 }
 
 void Win32MainWindow::on_stop_all() {
@@ -1523,6 +1555,7 @@ void Win32MainWindow::on_batch_import() {
                     : DownloadSession::sanitize_filename(DownloadSession::url_decode(it.filename));
                 std::string dir = it.path.empty() ? default_dir : it.path;
                 std::string dest_path = sys::path_to_utf8(sys::path_from_utf8(dir) / sys::path_from_utf8(fn));
+                dest_path = QueueManager::instance().make_unique_destination_path(dest_path);
                 auto sess = std::make_shared<DownloadSession>(sid, it.url, dest_path);
                 SiteLogonManager::instance().apply_to_session(*sess, it.url);
                 if (!it.referer.empty()) sess->set_header("Referer", it.referer);
@@ -1576,14 +1609,22 @@ void Win32MainWindow::on_properties() {
 
 void Win32MainWindow::on_open_file() {
     auto s = get_selected_session();
-    if (s) {
-        std::string dest = s->get_destination_path();
-        std::wstring wdest = utf8_to_wide(dest);
-        std::error_code ec;
-        if (std::filesystem::exists(std::filesystem::path(wdest), ec)) {
-            ShellExecuteW(hwnd_, L"open", wdest.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        } else {
-            MessageBoxW(hwnd_, L"The downloaded file does not exist on disk.", L"Open File", MB_OK | MB_ICONWARNING);
+    if (!s) return;
+    if (s->get_status() != SessionStatus::COMPLETED) {
+        MessageBoxW(hwnd_, L"This download has not completed yet.", L"Open File", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    std::string dest = s->get_destination_path();
+    std::wstring wdest = utf8_to_wide(dest);
+    std::error_code ec;
+    if (std::filesystem::exists(std::filesystem::path(wdest), ec)) {
+        ShellExecuteW(hwnd_, L"open", wdest.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    } else {
+        int ans = MessageBoxW(hwnd_,
+            L"The downloaded file no longer exists on disk.\nWould you like to redownload it?",
+            L"File Not Found", MB_YESNO | MB_ICONQUESTION);
+        if (ans == IDYES) {
+            on_redownload();
         }
     }
 }
@@ -1598,8 +1639,13 @@ void Win32MainWindow::on_open_folder() {
             std::wstring param = L"/select,\"" + wdest + L"\"";
             ShellExecuteW(hwnd_, L"open", L"explorer.exe", param.c_str(), nullptr, SW_SHOWNORMAL);
         } else {
-            std::wstring pdir = std::filesystem::path(wdest).parent_path().wstring();
-            ShellExecuteW(hwnd_, L"open", pdir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            fs::path pdir_p = std::filesystem::path(wdest).parent_path();
+            if (!pdir_p.empty() && std::filesystem::exists(pdir_p, ec)) {
+                std::wstring pdir = pdir_p.wstring();
+                ShellExecuteW(hwnd_, L"open", pdir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else {
+                MessageBoxW(hwnd_, L"The destination folder does not exist on disk.", L"Open Folder", MB_OK | MB_ICONWARNING);
+            }
         }
     }
 }
@@ -1725,17 +1771,20 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 BOOL has_sel = (s != nullptr);
                 bool can_resume = false;
                 bool can_stop = false;
+                bool is_completed = false;
                 if (has_sel) {
                     auto st = s->get_status();
                     can_resume = (st == SessionStatus::PAUSED || st == SessionStatus::IDLE || st == SessionStatus::ERROR);
                     can_stop = (st == SessionStatus::DOWNLOADING || st == SessionStatus::PROBING || st == SessionStatus::ASSEMBLING);
+                    is_completed = (st == SessionStatus::COMPLETED);
                 }
                 UINT flag = has_sel ? MF_ENABLED : (MF_DISABLED | MF_GRAYED);
 
                 EnableMenuItem(hMenu, IDM_FILE_RESUME, MF_BYCOMMAND | (can_resume ? MF_ENABLED : (MF_DISABLED | MF_GRAYED)));
                 EnableMenuItem(hMenu, IDM_FILE_STOP, MF_BYCOMMAND | (can_stop ? MF_ENABLED : (MF_DISABLED | MF_GRAYED)));
+                EnableMenuItem(hMenu, IDM_FILE_REDOWNLOAD, MF_BYCOMMAND | flag);
                 EnableMenuItem(hMenu, IDM_FILE_DELETE, MF_BYCOMMAND | flag);
-                EnableMenuItem(hMenu, IDM_FILE_OPEN, MF_BYCOMMAND | flag);
+                EnableMenuItem(hMenu, IDM_FILE_OPEN, MF_BYCOMMAND | (is_completed ? MF_ENABLED : (MF_DISABLED | MF_GRAYED)));
                 EnableMenuItem(hMenu, IDM_FILE_OPEN_FOLDER, MF_BYCOMMAND | flag);
                 EnableMenuItem(hMenu, IDM_FILE_COPY_URL, MF_BYCOMMAND | flag);
                 EnableMenuItem(hMenu, IDM_FILE_PROPERTIES, MF_BYCOMMAND | flag);
@@ -1795,6 +1844,7 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                         HMENU hPopup = CreatePopupMenu();
                         AppendMenuW(hPopup, MF_STRING, IDM_FILE_RESUME, L"Resume Download");
                         AppendMenuW(hPopup, MF_STRING, IDM_FILE_STOP, L"Stop Download");
+                        AppendMenuW(hPopup, MF_STRING, IDM_FILE_REDOWNLOAD, L"Redownload");
                         AppendMenuW(hPopup, MF_STRING, IDM_FILE_DELETE, L"Delete");
                         AppendMenuW(hPopup, MF_SEPARATOR, 0, nullptr);
                         AppendMenuW(hPopup, MF_STRING, IDM_FILE_OPEN, L"Open File");
@@ -1851,6 +1901,7 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 case IDM_TASKS_ADD_URL: self->on_add_url(); return 0;
                 case IDM_FILE_RESUME: self->on_resume(); return 0;
                 case IDM_FILE_STOP: self->on_stop(); return 0;
+                case IDM_FILE_REDOWNLOAD: self->on_redownload(); return 0;
                 case IDM_DOWNLOADS_STOP_ALL: self->on_stop_all(); return 0;
                 case IDM_FILE_DELETE: self->on_delete(); return 0;
                 case IDM_DOWNLOADS_DELETE_COMPLETED: self->on_delete_completed(); return 0;

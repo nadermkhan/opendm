@@ -596,6 +596,114 @@ std::string QueueManager::get_default_storage_path() {
     return sys::path_to_utf8(dir / "downloads.json");
 }
 
+namespace {
+std::string normalize_path_key(const std::string& path_utf8) {
+    if (path_utf8.empty()) return {};
+    std::string norm = sys::path_to_utf8(sys::path_from_utf8(path_utf8).lexically_normal());
+#ifdef _WIN32
+    return sys::ascii_tolower(norm);
+#else
+    return norm;
+#endif
+}
+} // namespace
+
+DuplicateMatch QueueManager::find_duplicate_download(const std::string& url,
+                                                   const std::string& dest_path,
+                                                   const std::string& exclude_session_id) const {
+    DuplicateMatch match;
+    if (!dest_path.empty()) {
+        std::error_code ec;
+        fs::path dp = sys::path_from_utf8(dest_path);
+        match.file_exists_on_disk = fs::exists(dp, ec) && !fs::is_directory(dp, ec);
+    }
+
+    std::vector<std::shared_ptr<DownloadQueue>> queues_copy;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queues_copy = queues_;
+    }
+
+    const std::string target_path_key = normalize_path_key(dest_path);
+    int best_score = 0;
+
+    for (const auto& q : queues_copy) {
+        if (!q) continue;
+        for (const auto& s : q->get_all_sessions()) {
+            if (!s) continue;
+            if (!exclude_session_id.empty() && s->get_id() == exclude_session_id) continue;
+
+            const bool same_url = !url.empty() && (s->get_url() == url);
+            const std::string s_path_key = normalize_path_key(s->get_destination_path());
+            const bool same_path = !target_path_key.empty() && (s_path_key == target_path_key);
+            if (!same_url && !same_path) continue;
+
+            const SessionStatus st = s->get_status();
+            int score = 1;
+            if (st == SessionStatus::COMPLETED) score = 3;
+            else if (st != SessionStatus::ERROR) score = 2;
+            if (same_url && same_path) score += 2;
+            else if (same_url) score += 1;
+
+            if (score > best_score) {
+                best_score = score;
+                match.session = s;
+                match.same_url = same_url;
+                match.same_path = same_path;
+            }
+        }
+    }
+
+    return match;
+}
+
+std::string QueueManager::make_unique_destination_path(const std::string& desired_path,
+                                                       const std::string& exclude_session_id) const {
+    if (desired_path.empty()) return {};
+
+    std::vector<std::shared_ptr<DownloadQueue>> queues_copy;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queues_copy = queues_;
+    }
+
+    std::unordered_set<std::string> used_keys;
+    for (const auto& q : queues_copy) {
+        if (!q) continue;
+        for (const auto& s : q->get_all_sessions()) {
+            if (!s) continue;
+            if (!exclude_session_id.empty() && s->get_id() == exclude_session_id) continue;
+            std::string key = normalize_path_key(s->get_destination_path());
+            if (!key.empty()) used_keys.insert(std::move(key));
+        }
+    }
+
+    auto is_taken = [&](const fs::path& cand_p) -> bool {
+        std::error_code ec;
+        if (fs::exists(cand_p, ec)) return true;
+        std::string key = normalize_path_key(sys::path_to_utf8(cand_p));
+        return used_keys.count(key) > 0;
+    };
+
+    fs::path p = sys::path_from_utf8(desired_path);
+    if (!is_taken(p)) {
+        return desired_path;
+    }
+
+    fs::path parent = p.parent_path();
+    std::string stem = sys::path_to_utf8(p.stem());
+    std::string ext = sys::path_to_utf8(p.extension());
+    if (stem.empty()) stem = "download";
+
+    for (int n = 2; n <= 9999; ++n) {
+        fs::path cand = parent / sys::path_from_utf8(stem + " (" + std::to_string(n) + ")" + ext);
+        if (!is_taken(cand)) {
+            return sys::path_to_utf8(cand);
+        }
+    }
+    return desired_path;
+}
+
 void QueueManager::set_storage_path(const std::string& path) {
     std::lock_guard<std::mutex> lock(mutex_);
     storage_path_ = path;

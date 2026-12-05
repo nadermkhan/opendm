@@ -835,6 +835,76 @@ int main(int argc, char* argv[]) {
         std::cout << "  [PASS] Log redaction ordering & Win32 Job-Object fail-closed/escape verified." << std::endl;
     }
 
+    // Test: Date Added formatting, session timestamps, legacy inference, duplicate detection & unique path generation
+    std::cout << "[Test 12] Date Added timestamps, duplicate detection, and unique destination paths..." << std::endl;
+    {
+        assert(opendm::sys::format_date_added(0) == "-");
+        assert(opendm::sys::format_full_timestamp(0) == "Unknown");
+
+        int64_t now_ts = static_cast<int64_t>(std::time(nullptr));
+        std::string today_str = opendm::sys::format_date_added(now_ts);
+        assert(today_str.rfind("Today, ", 0) == 0);
+
+        std::string yest_str = opendm::sys::format_date_added(now_ts - 86400);
+        assert(yest_str.rfind("Yesterday, ", 0) == 0);
+
+        std::string old_str = opendm::sys::format_date_added(now_ts - 5 * 86400);
+        assert(old_str.rfind("Today", 0) != 0 && old_str.rfind("Yesterday", 0) != 0);
+        assert(old_str.size() == 16 && old_str[4] == '-' && old_str[7] == '-');
+
+        fs::path dup_dir = fs::temp_directory_path() / "opendm_dup_edge_test";
+        std::error_code ec;
+        fs::remove_all(dup_dir, ec);
+        fs::create_directories(dup_dir, ec);
+
+        std::string f1 = opendm::sys::path_to_utf8(dup_dir / "report.pdf");
+        {
+            std::ofstream ofs(opendm::sys::path_from_utf8(f1), std::ios::binary);
+            ofs << "existing";
+        }
+
+        opendm::QueueManager::instance().clear_all();
+        auto s_existing = std::make_shared<opendm::DownloadSession>(
+            "task_1700000000_1", "https://example.com/report.pdf", f1);
+        assert(s_existing->get_added_at() > 0);
+
+        // Legacy deserialization without added_at field must infer from task_<epoch>_1 (never lie "Today")
+        nlohmann::json legacy_j = nlohmann::json::parse(s_existing->serialize());
+        legacy_j.erase("added_at");
+        legacy_j.erase("completed_at");
+        auto s_legacy = opendm::DownloadSession::deserialize(legacy_j.dump());
+        assert(s_legacy != nullptr);
+        assert(s_legacy->get_added_at() == 1700000000LL);
+        assert(opendm::sys::format_date_added(s_legacy->get_added_at()).rfind("Today", 0) != 0);
+
+        opendm::QueueManager::instance().get_main_queue().add_session(s_existing, false, false);
+
+        // Duplicate detection by URL and by destination path
+        auto dup_url = opendm::QueueManager::instance().find_duplicate_download("https://example.com/report.pdf",
+            opendm::sys::path_to_utf8(dup_dir / "other.pdf"));
+        assert(dup_url.session != nullptr && dup_url.same_url == true);
+
+        auto dup_disk = opendm::QueueManager::instance().find_duplicate_download("https://example.com/different.pdf", f1);
+        assert(dup_disk.file_exists_on_disk == true);
+        assert(dup_disk.same_path == true);
+
+        // Unique path generator avoids both disk file and queued path collisions
+        std::string uniq = opendm::QueueManager::instance().make_unique_destination_path(f1);
+        assert(uniq != f1);
+        assert(uniq.find("report (2).pdf") != std::string::npos);
+
+        {
+            std::ofstream ofs2(opendm::sys::path_from_utf8(uniq), std::ios::binary);
+            ofs2 << "second";
+        }
+        std::string uniq3 = opendm::QueueManager::instance().make_unique_destination_path(f1);
+        assert(uniq3.find("report (3).pdf") != std::string::npos);
+
+        opendm::QueueManager::instance().clear_all();
+        fs::remove_all(dup_dir, ec);
+        std::cout << "  [PASS] Date formatting, legacy timestamps, duplicate checks & unique paths verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }

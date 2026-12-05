@@ -107,6 +107,8 @@ uint32_t get_process_integrity_rid();
 std::string format_bytes(int64_t bytes);
 std::string format_speed(uint64_t bytes_per_sec);
 std::string format_eta(int64_t eta_sec);
+std::string format_date_added(int64_t epoch_sec);
+std::string format_full_timestamp(int64_t epoch_sec);
 
 } // namespace sys
 } // namespace opendm

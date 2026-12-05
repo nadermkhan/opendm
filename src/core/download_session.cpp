@@ -337,6 +337,7 @@ void DownloadSession::set_credentials(const std::string& username, const std::st
 DownloadSession::DownloadSession(const std::string& id, const std::string& url,
                                  const std::string& dest_path, const std::string& temp_dir)
     : id_(id), url_(url), destination_path_(dest_path) {
+    added_at_.store(static_cast<int64_t>(std::time(nullptr)), std::memory_order_relaxed);
     max_connections_.store(QueueManager::instance().get_default_max_connections(), std::memory_order_relaxed);
 
     CURLSH* sh = curl_share_init();
@@ -822,6 +823,7 @@ void DownloadSession::cancel() {
 bool DownloadSession::redownload() {
     cancel();
     chunk_manager_.reset();
+    completed_at_.store(0, std::memory_order_relaxed);
     if (has_youtube_lazy_source()) {
         std::string dest_copy;
         {
@@ -1060,16 +1062,28 @@ bool DownloadSession::probe_resource(bool* out_identity_changed, long* out_http_
     }
 
     if (!resolved_fn.empty()) {
-        std::lock_guard<std::mutex> lock(meta_mutex_);
-        if (!custom_filename_set_ || filename_.empty() || filename_ == "download.bin") {
-            filename_ = resolved_fn;
-            fs::path p = sys::path_from_utf8(destination_path_);
-            fs::path parent = p.parent_path();
-            destination_path_ = parent.empty() ? filename_ : sys::path_to_utf8(parent / sys::path_from_utf8(filename_));
-            if (category_.empty() || category_ == "General" || category_ == "Programs") {
-                std::string new_cat = QueueManager::detect_category(filename_);
-                if (new_cat != "General") {
-                    category_ = new_cat;
+        std::string new_dest;
+        bool should_uniquify = false;
+        {
+            std::lock_guard<std::mutex> lock(meta_mutex_);
+            if (!custom_filename_set_ || filename_.empty() || filename_ == "download.bin") {
+                fs::path p = sys::path_from_utf8(destination_path_);
+                fs::path parent = p.parent_path();
+                new_dest = parent.empty() ? resolved_fn : sys::path_to_utf8(parent / sys::path_from_utf8(resolved_fn));
+                should_uniquify = true;
+            }
+        }
+        if (should_uniquify && !new_dest.empty()) {
+            std::string unique_dest = QueueManager::instance().make_unique_destination_path(new_dest, id_);
+            std::lock_guard<std::mutex> lock(meta_mutex_);
+            if (!custom_filename_set_ || filename_.empty() || filename_ == "download.bin") {
+                destination_path_ = unique_dest;
+                filename_ = sys::path_to_utf8(sys::path_from_utf8(unique_dest).filename());
+                if (category_.empty() || category_ == "General" || category_ == "Programs") {
+                    std::string new_cat = QueueManager::detect_category(filename_);
+                    if (new_cat != "General") {
+                        category_ = new_cat;
+                    }
                 }
             }
         }
@@ -2246,6 +2260,7 @@ void DownloadSession::assemble_file() {
         }
     }
 
+    completed_at_.store(static_cast<int64_t>(std::time(nullptr)), std::memory_order_relaxed);
     completion_serial_.fetch_add(1, std::memory_order_release);
     status_ = SessionStatus::COMPLETED;
 
@@ -2390,6 +2405,8 @@ std::string DownloadSession::serialize() const {
         {"max_connections", max_connections_.load(std::memory_order_relaxed)},
         {"supports_ranges", supports_ranges_.load()},
         {"total_size", total_size_.load()},
+        {"added_at", added_at_.load(std::memory_order_relaxed)},
+        {"completed_at", completed_at_.load(std::memory_order_relaxed)},
         {"chunk_manager", std::move(cm_json)}
     };
     if (!yt_vid.empty()) {
@@ -2474,6 +2491,44 @@ std::shared_ptr<DownloadSession> DownloadSession::deserialize(const std::string&
         session->status_ = static_cast<SessionStatus>(st_val);
     }
     session->supports_ranges_ = j.value("supports_ranges", false);
+
+    int64_t added_ts = j.value("added_at", int64_t{0});
+    if (added_ts <= 0) {
+        // Legacy fallback: parse epoch from task_<epoch>_N or import_<epoch>_N
+        size_t first_us = id.find('_');
+        if (first_us != std::string::npos) {
+            std::string prefix = id.substr(0, first_us);
+            if (prefix == "task" || prefix == "import") {
+                size_t second_us = id.find('_', first_us + 1);
+                if (second_us != std::string::npos && second_us > first_us + 1) {
+                    try {
+                        int64_t parsed = std::stoll(id.substr(first_us + 1, second_us - first_us - 1));
+                        if (parsed >= 1000000000LL && parsed <= 4000000000LL) {
+                            added_ts = parsed;
+                        }
+                    } catch (...) {}
+                }
+            }
+        }
+    }
+    int64_t completed_ts = j.value("completed_at", int64_t{0});
+    if (added_ts <= 0 && session->get_status() == SessionStatus::COMPLETED) {
+        std::error_code f_ec;
+        fs::path dp = sys::path_from_utf8(session->get_destination_path());
+        if (!dp.empty() && fs::exists(dp, f_ec)) {
+            auto ftime = fs::last_write_time(dp, f_ec);
+            if (!f_ec) {
+                auto sys_tp = std::chrono::file_clock::to_sys(ftime);
+                int64_t file_ts = std::chrono::duration_cast<std::chrono::seconds>(sys_tp.time_since_epoch()).count();
+                if (file_ts > 0) {
+                    added_ts = file_ts;
+                    if (completed_ts <= 0) completed_ts = file_ts;
+                }
+            }
+        }
+    }
+    session->added_at_.store(added_ts, std::memory_order_relaxed);
+    session->completed_at_.store(completed_ts, std::memory_order_relaxed);
 
     if (j.contains("chunk_manager") && j["chunk_manager"].is_object()) {
         session->chunk_manager_.deserialize_state(j["chunk_manager"].dump());

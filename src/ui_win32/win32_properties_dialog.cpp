@@ -73,16 +73,10 @@ void Win32PropertiesDialog::show(HWND parent, std::shared_ptr<DownloadSession> s
     }
 
     int dlg_w = DpiHelper::scale(540, dpi);
-    int dlg_h = DpiHelper::scale(380, dpi);
+    int dlg_h = DpiHelper::scale(440, dpi);
 
-    RECT rcParent;
-    if (parent && GetWindowRect(parent, &rcParent)) {
-        // center
-    } else {
-        GetWindowRect(GetDesktopWindow(), &rcParent);
-    }
-    int x = rcParent.left + ((rcParent.right - rcParent.left) - dlg_w) / 2;
-    int y = rcParent.top + ((rcParent.bottom - rcParent.top) - dlg_h) / 2;
+    int x = 0, y = 0;
+    compute_centered_pos(parent, dlg_w, dlg_h, x, y);
 
     HWND hwnd = CreateWindowExW(
         WS_EX_DLGMODALFRAME,
@@ -137,6 +131,10 @@ void Win32PropertiesDialog::show(HWND parent, std::shared_ptr<DownloadSession> s
 
     add_row(L"Resume Support:", session->supports_ranges() ? "Yes" : "No");
     add_row(L"Category:", session->get_category());
+    add_row(L"Date Added:", sys::format_full_timestamp(session->get_added_at()));
+    if (session->get_completed_at() > 0) {
+        add_row(L"Completed:", sys::format_full_timestamp(session->get_completed_at()));
+    }
 
     // Close button
     int btn_w = DpiHelper::scale(88, dpi);

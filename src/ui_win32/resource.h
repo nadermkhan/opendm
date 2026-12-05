@@ -19,6 +19,7 @@
 #define IDM_FILE_OPEN                   1015
 #define IDM_FILE_OPEN_FOLDER            1016
 #define IDM_FILE_COPY_URL               1017
+#define IDM_FILE_REDOWNLOAD             1018
 
 #define IDM_DOWNLOADS_STOP_ALL          1021
 #define IDM_DOWNLOADS_DELETE_COMPLETED  1022

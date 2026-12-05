@@ -127,6 +127,9 @@ public:
     std::string get_etag() const;
     int64_t get_total_size() const { return total_size_.load(); }
     bool supports_ranges() const { return supports_ranges_.load(); }
+    int64_t get_added_at() const { return added_at_.load(std::memory_order_relaxed); }
+    int64_t get_completed_at() const { return completed_at_.load(std::memory_order_relaxed); }
+    void set_added_at(int64_t ts) { added_at_.store(ts, std::memory_order_relaxed); }
 
     // Progress & Throttling (called from worker callbacks)
     void set_chunk_progress(int chunk_id, int64_t bytes, uint64_t speed);
@@ -206,9 +209,11 @@ private:
     ProgressCallback progress_callback_;
     std::function<void()> dirty_callback_;
 
-    // Speed calculation
+    // Speed & timestamp tracking
     std::atomic<uint64_t> current_speed_{0};
     std::atomic<int64_t> eta_seconds_{0};
+    std::atomic<int64_t> added_at_{0};
+    std::atomic<int64_t> completed_at_{0};
 };
 
 } // namespace opendm

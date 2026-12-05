@@ -43,6 +43,7 @@ public:
     void on_add_url();
     void on_resume();
     void on_stop();
+    void on_redownload();
     void on_stop_all();
     void on_delete();
     void on_delete_completed();

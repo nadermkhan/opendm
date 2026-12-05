@@ -117,6 +117,13 @@ struct PlaylistEnqueueResult {
     std::vector<std::string> session_ids;
 };
 
+struct DuplicateMatch {
+    std::shared_ptr<DownloadSession> session;
+    bool same_url{false};
+    bool same_path{false};
+    bool file_exists_on_disk{false};
+};
+
 class QueueManager {
 public:
     static QueueManager& instance();
@@ -147,6 +154,13 @@ public:
     // Completion dialog preference
     void set_show_completion_dialog(bool show);
     bool is_show_completion_dialog() const;
+
+    // Duplicate & destination path collision helpers
+    DuplicateMatch find_duplicate_download(const std::string& url,
+                                           const std::string& dest_path,
+                                           const std::string& exclude_session_id = "") const;
+    std::string make_unique_destination_path(const std::string& desired_path,
+                                             const std::string& exclude_session_id = "") const;
 
     // State persistence across application restarts
     static std::string get_default_storage_path();

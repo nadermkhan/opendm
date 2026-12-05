@@ -7,6 +7,7 @@
 #include "../core/win32_unicode.hpp"
 #include "../core/curl_utils.hpp"
 #include <commctrl.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <gdiplus.h>
 #include <curl/curl.h>
@@ -91,8 +92,193 @@ struct InfoDialogState {
 
     DownloadInfoResult result;
     bool done{false};
+    bool user_edited_save_as{false};
+    bool programmatic_save_edit{false};
     std::atomic<bool> destroyed{false};
+    std::shared_ptr<std::atomic<bool>> alive{std::make_shared<std::atomic<bool>>(true)};
 };
+
+enum class DupChoice {
+    CANCEL,
+    RENAME,
+    OVERWRITE,
+    OPEN_FILE,
+    RESUME_EXISTING
+};
+
+struct DupPromptState {
+    DupChoice choice{DupChoice::CANCEL};
+    bool done{false};
+    HFONT hFont{nullptr};
+    HFONT hFontBold{nullptr};
+};
+
+LRESULT CALLBACK DupPromptWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<DupPromptState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_CREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            st = reinterpret_cast<DupPromptState*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+            return 0;
+        }
+        case WM_COMMAND: {
+            int id = LOWORD(wParam);
+            if (!st) break;
+            if (id == 701) { st->choice = DupChoice::RENAME; st->done = true; DestroyWindow(hwnd); return 0; }
+            if (id == 702) { st->choice = DupChoice::OVERWRITE; st->done = true; DestroyWindow(hwnd); return 0; }
+            if (id == 703) { st->choice = DupChoice::OPEN_FILE; st->done = true; DestroyWindow(hwnd); return 0; }
+            if (id == 704) { st->choice = DupChoice::RESUME_EXISTING; st->done = true; DestroyWindow(hwnd); return 0; }
+            if (id == IDCANCEL || id == 705) { st->choice = DupChoice::CANCEL; st->done = true; DestroyWindow(hwnd); return 0; }
+            break;
+        }
+        case WM_CLOSE: {
+            if (st) { st->choice = DupChoice::CANCEL; st->done = true; }
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        default:
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+DupChoice show_duplicate_warning_dialog(HWND parent, const std::string& save_as, const DuplicateMatch& dup) {
+    DupPromptState st;
+    UINT dpi = DpiHelper::get_dpi(parent);
+    st.hFont = DpiHelper::create_font(9, FW_NORMAL, false, dpi);
+    st.hFontBold = DpiHelper::create_font(10, FW_SEMIBOLD, false, dpi);
+
+    static bool s_reg = false;
+    const wchar_t* cls = L"OpenDM_DupPromptDialog";
+    if (!s_reg) {
+        WNDCLASSEXW wc = {sizeof(WNDCLASSEXW)};
+        wc.lpfnWndProc = DupPromptWndProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = cls;
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        RegisterClassExW(&wc);
+        s_reg = true;
+    }
+
+    const bool has_completed_sess = (dup.session && dup.session->get_status() == SessionStatus::COMPLETED);
+    const bool has_active_sess = (dup.session && dup.session->get_status() != SessionStatus::COMPLETED);
+
+    std::string existing_path = dup.session ? dup.session->get_destination_path() : save_as;
+    std::error_code ec;
+    bool existing_on_disk = !existing_path.empty() && fs::exists(sys::path_from_utf8(existing_path), ec) &&
+                            !fs::is_directory(sys::path_from_utf8(existing_path), ec);
+
+    std::wstring title = L"File Already Exists";
+    std::wstring heading = L"A file with this name already exists.";
+    std::string detail;
+
+    fs::path disp_p = sys::path_from_utf8(existing_on_disk ? existing_path : save_as);
+    std::string fname = sys::path_to_utf8(disp_p.filename());
+    if (fname.empty()) fname = save_as;
+
+    if (has_completed_sess && existing_on_disk) {
+        title = L"File Already Downloaded";
+        heading = L"\"" + utf8_to_wide(fname) + L"\" has already been downloaded.";
+        uint64_t disk_sz = static_cast<uint64_t>(fs::file_size(disp_p, ec));
+        detail = "Saved to: " + existing_path + "\nSize: " + sys::format_bytes(static_cast<int64_t>(disk_sz)) +
+                 "   |   Added: " + sys::format_date_added(dup.session->get_added_at());
+    } else if (has_active_sess) {
+        title = L"Download Already in Queue";
+        heading = L"\"" + utf8_to_wide(dup.session->get_filename()) + L"\" is already in your download list.";
+        auto st_val = dup.session->get_status();
+        std::string st_txt = "Queued";
+        if (st_val == SessionStatus::DOWNLOADING) st_txt = "Downloading";
+        else if (st_val == SessionStatus::PAUSED) st_txt = "Paused";
+        else if (st_val == SessionStatus::ERROR) st_txt = "Error";
+        else if (st_val == SessionStatus::PROBING) st_txt = "Connecting";
+        detail = "Status: " + st_txt + "   |   Added: " + sys::format_date_added(dup.session->get_added_at()) +
+                 "\nLocation: " + existing_path;
+    } else {
+        uint64_t disk_sz = dup.file_exists_on_disk
+            ? static_cast<uint64_t>(fs::file_size(sys::path_from_utf8(save_as), ec))
+            : 0;
+        heading = L"\"" + utf8_to_wide(fname) + L"\" already exists in the destination folder.";
+        detail = "Location: " + save_as;
+        if (disk_sz > 0) {
+            detail += "\nExisting size: " + sys::format_bytes(static_cast<int64_t>(disk_sz));
+        }
+    }
+
+    int dlg_w = DpiHelper::scale(500, dpi);
+    int dlg_h = DpiHelper::scale(195, dpi);
+    int x = 0, y = 0;
+    compute_centered_pos(parent, dlg_w, dlg_h, x, y);
+
+    HWND hwnd = CreateWindowExW(
+        WS_EX_DLGMODALFRAME,
+        cls, title.c_str(),
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        x, y, dlg_w, dlg_h,
+        parent, nullptr, GetModuleHandleW(nullptr), &st);
+
+    int margin = DpiHelper::scale(18, dpi);
+    int icon_sz = DpiHelper::scale(32, dpi);
+    HWND hIcon = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ICON,
+        margin, margin, icon_sz, icon_sz, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hIcon, STM_SETICON, reinterpret_cast<WPARAM>(LoadIconW(nullptr, IDI_WARNING)), 0);
+
+    int tx = margin + icon_sz + DpiHelper::scale(14, dpi);
+    int tw = dlg_w - tx - margin - DpiHelper::scale(16, dpi);
+    HWND hHead = CreateWindowExW(0, L"STATIC", heading.c_str(),
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS,
+        tx, margin, tw, DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hHead, WM_SETFONT, (WPARAM)st.hFontBold, TRUE);
+
+    HWND hDet = CreateWindowExW(0, L"STATIC", utf8_to_wide(detail).c_str(),
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        tx, margin + DpiHelper::scale(26, dpi), tw, DpiHelper::scale(52, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hDet, WM_SETFONT, (WPARAM)st.hFont, TRUE);
+
+    int btn_h = DpiHelper::scale(26, dpi);
+    int btn_y = dlg_h - btn_h - DpiHelper::scale(48, dpi);
+    int gap = DpiHelper::scale(8, dpi);
+
+    struct BtnDef { int id; const wchar_t* text; int w; bool def; };
+    std::vector<BtnDef> btns;
+    if (has_active_sess) {
+        btns.push_back({704, L"Resume / Show", DpiHelper::scale(112, dpi), true});
+        btns.push_back({701, L"Download Copy", DpiHelper::scale(112, dpi), false});
+        btns.push_back({705, L"Cancel", DpiHelper::scale(84, dpi), false});
+    } else if (has_completed_sess && existing_on_disk) {
+        btns.push_back({701, L"Rename & Download", DpiHelper::scale(130, dpi), true});
+        btns.push_back({702, L"Overwrite", DpiHelper::scale(90, dpi), false});
+        btns.push_back({703, L"Open Existing", DpiHelper::scale(105, dpi), false});
+        btns.push_back({705, L"Cancel", DpiHelper::scale(80, dpi), false});
+    } else {
+        btns.push_back({701, L"Rename & Download", DpiHelper::scale(135, dpi), true});
+        btns.push_back({702, L"Overwrite", DpiHelper::scale(95, dpi), false});
+        btns.push_back({705, L"Cancel", DpiHelper::scale(86, dpi), false});
+    }
+
+    int total_w = 0;
+    for (size_t i = 0; i < btns.size(); ++i) {
+        total_w += btns[i].w + (i > 0 ? gap : 0);
+    }
+    int bx = dlg_w - margin - DpiHelper::scale(16, dpi) - total_w;
+    HWND first_btn = nullptr;
+    for (const auto& b : btns) {
+        DWORD bs = WS_CHILD | WS_VISIBLE | WS_TABSTOP | (b.def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
+        HWND hb = CreateWindowExW(0, L"BUTTON", b.text, bs, bx, btn_y, b.w, btn_h,
+            hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(b.id)), GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(hb, WM_SETFONT, (WPARAM)st.hFont, TRUE);
+        if (b.def) first_btn = hb;
+        bx += b.w + gap;
+    }
+    if (first_btn) SetFocus(first_btn);
+
+    run_modal_loop(hwnd, parent, st.done);
+    if (st.hFont) DeleteObject(st.hFont);
+    if (st.hFontBold) DeleteObject(st.hFontBold);
+    return st.choice;
+}
 
 LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     InfoDialogState* state = reinterpret_cast<InfoDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -115,6 +301,7 @@ LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     SetWindowTextW(state->hStaticSize, wsz.c_str());
                 }
                 if (!pr->filename.empty() && pr->filename != "download.bin" &&
+                    !state->user_edited_save_as &&
                     (state->result.info.filename.empty() || state->result.info.filename == "download.bin")) {
                     state->result.info.filename = pr->filename;
                     std::string new_cat = QueueManager::detect_category(pr->filename);
@@ -133,7 +320,9 @@ LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     fs::path sp = dp / utf8_to_wide(state->result.info.filename);
                     state->result.info.save_as_path = wide_to_utf8(sp.wstring());
                     std::wstring wsa = utf8_to_wide(state->result.info.save_as_path);
+                    state->programmatic_save_edit = true;
                     SetWindowTextW(state->hEditSaveAs, wsa.c_str());
+                    state->programmatic_save_edit = false;
                 }
             }
             return 0;
@@ -142,6 +331,12 @@ LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             int id = LOWORD(wParam);
             int code = HIWORD(wParam);
 
+            if (id == 207 && code == EN_CHANGE) {
+                if (state && !state->programmatic_save_edit) {
+                    state->user_edited_save_as = true;
+                }
+                return 0;
+            }
             if (id == 201 && code == CBN_SELCHANGE) { // Category combobox
                 int idx = static_cast<int>(SendMessageW(state->hComboCat, CB_GETCURSEL, 0, 0));
                 if (idx >= 0 && idx < 6) {
@@ -165,7 +360,9 @@ LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     fs::path full_p = dp / sys::path_from_utf8(state->result.info.filename);
                     state->result.info.save_as_path = sys::path_to_utf8(full_p);
                     std::wstring ws = utf8_to_wide(state->result.info.save_as_path);
+                    state->programmatic_save_edit = true;
                     SetWindowTextW(state->hEditSaveAs, ws.c_str());
+                    state->programmatic_save_edit = false;
                 }
                 return 0;
             }
@@ -188,18 +385,66 @@ LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     fs::path cp(chosen);
                     state->result.info.destination_dir = wide_to_utf8(cp.parent_path().wstring());
                     state->result.info.filename = wide_to_utf8(cp.filename().wstring());
+                    state->programmatic_save_edit = true;
                     SetWindowTextW(state->hEditSaveAs, chosen.c_str());
+                    state->programmatic_save_edit = false;
                 }
                 return 0;
             }
             if (id == 203 || id == 204) { // Start Download / Download Later
                 std::string save_as = get_window_text_utf8(state->hEditSaveAs);
-                if (!save_as.empty()) {
-                    state->result.info.save_as_path = save_as;
-                    fs::path cp = sys::path_from_utf8(save_as);
-                    state->result.info.destination_dir = sys::path_to_utf8(cp.parent_path());
-                    state->result.info.filename = sys::path_to_utf8(cp.filename());
+                while (!save_as.empty() && (save_as.front() == ' ' || save_as.front() == '\t')) save_as.erase(0, 1);
+                while (!save_as.empty() && (save_as.back() == ' ' || save_as.back() == '\t')) save_as.pop_back();
+
+                std::error_code ec;
+                fs::path cp = sys::path_from_utf8(save_as);
+                std::string raw_fn = sys::path_to_utf8(cp.filename());
+                if (save_as.empty() || raw_fn.empty() || fs::is_directory(cp, ec)) {
+                    MessageBoxW(hwnd, L"Please enter a valid destination file path (including filename).",
+                                L"Invalid Destination", MB_OK | MB_ICONWARNING);
+                    SetFocus(state->hEditSaveAs);
+                    return 0;
                 }
+
+                std::string clean_fn = DownloadSession::sanitize_filename(raw_fn);
+                if (clean_fn != raw_fn) {
+                    cp = cp.parent_path() / sys::path_from_utf8(clean_fn);
+                    save_as = sys::path_to_utf8(cp);
+                }
+
+                auto dup = QueueManager::instance().find_duplicate_download(state->result.info.url, save_as);
+                if (dup.session || dup.file_exists_on_disk) {
+                    DupChoice choice = show_duplicate_warning_dialog(hwnd, save_as, dup);
+                    if (choice == DupChoice::CANCEL) {
+                        return 0;
+                    }
+                    if (choice == DupChoice::OPEN_FILE) {
+                        std::string target = (dup.session && !dup.session->get_destination_path().empty())
+                            ? dup.session->get_destination_path()
+                            : save_as;
+                        ShellExecuteW(hwnd, L"open", utf8_to_wide(target).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                        state->result.action = DownloadInfoAction::CANCEL;
+                        state->done = true;
+                        DestroyWindow(hwnd);
+                        return 0;
+                    }
+                    if (choice == DupChoice::RESUME_EXISTING && dup.session) {
+                        state->result.action = DownloadInfoAction::RESUME_EXISTING;
+                        state->result.existing_session_id = dup.session->get_id();
+                        state->done = true;
+                        DestroyWindow(hwnd);
+                        return 0;
+                    }
+                    if (choice == DupChoice::RENAME) {
+                        save_as = QueueManager::instance().make_unique_destination_path(save_as);
+                        cp = sys::path_from_utf8(save_as);
+                        clean_fn = sys::path_to_utf8(cp.filename());
+                    }
+                }
+
+                state->result.info.save_as_path = save_as;
+                state->result.info.destination_dir = sys::path_to_utf8(cp.parent_path());
+                state->result.info.filename = clean_fn;
                 state->result.action = (id == 203) ? DownloadInfoAction::START_NOW : DownloadInfoAction::DOWNLOAD_LATER;
                 state->done = true;
                 DestroyWindow(hwnd);
@@ -226,7 +471,10 @@ LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         }
         case WM_DESTROY: {
-            state->destroyed = true;
+            if (state) {
+                state->destroyed = true;
+                if (state->alive) state->alive->store(false);
+            }
             return 0;
         }
         default:
@@ -356,10 +604,12 @@ DownloadInfoResult Win32DownloadInfoDialog::show(HWND parent, const DownloadProm
     state.hEditSaveAs = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
         input_x, cur_y, input_w - browse_btn_w - DpiHelper::scale(6, dpi), row_h,
-        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+        hwnd, (HMENU)207, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hEditSaveAs, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     std::wstring wsa = utf8_to_wide(state.result.info.save_as_path);
+    state.programmatic_save_edit = true;
     SetWindowTextW(state.hEditSaveAs, wsa.c_str());
+    state.programmatic_save_edit = false;
 
     state.hBtnBrowse = CreateWindowExW(0, L"BUTTON", L"...",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
@@ -435,7 +685,8 @@ DownloadInfoResult Win32DownloadInfoDialog::show(HWND parent, const DownloadProm
 
     // Background resource probe if size is 0 or filename is still download.bin
     if (state.result.info.file_size == 0 || state.result.info.filename == "download.bin") {
-        std::thread([hwnd, url = state.result.info.url, ua = state.result.info.user_agent]() {
+        auto alive = state.alive;
+        std::thread([hwnd, alive, url = state.result.info.url, ua = state.result.info.user_agent]() {
             CURL* curl = curl_easy_init();
             if (!curl) return;
 
@@ -510,7 +761,8 @@ DownloadInfoResult Win32DownloadInfoDialog::show(HWND parent, const DownloadProm
             uint64_t final_sz = (hc.content_range_total > 0) ? hc.content_range_total : hc.content_length;
             std::string final_fn = !hc.cd_filename.empty() ? hc.cd_filename : eff_fn;
 
-            if ((final_sz > 0 || (!final_fn.empty() && final_fn != "download.bin")) && IsWindow(hwnd)) {
+            if ((final_sz > 0 || (!final_fn.empty() && final_fn != "download.bin")) &&
+                alive && alive->load() && IsWindow(hwnd)) {
                 auto* pr = new ProbeResult{final_sz, final_fn};
                 if (!PostMessageW(hwnd, WM_PROBE_COMPLETE, 0, reinterpret_cast<LPARAM>(pr))) {
                     delete pr;
@@ -637,10 +889,12 @@ bool Win32DownloadInfoDialog::save_snapshot(HWND parent, const DownloadPromptInf
     state.hEditSaveAs = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
         input_x, cur_y, input_w - browse_btn_w - DpiHelper::scale(6, dpi), row_h,
-        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+        hwnd, (HMENU)207, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hEditSaveAs, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     std::wstring wsa = utf8_to_wide(state.result.info.save_as_path);
+    state.programmatic_save_edit = true;
     SetWindowTextW(state.hEditSaveAs, wsa.c_str());
+    state.programmatic_save_edit = false;
 
     state.hBtnBrowse = CreateWindowExW(0, L"BUTTON", L"...",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,

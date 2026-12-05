@@ -84,17 +84,32 @@ LRESULT CALLBACK AddUrlWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                 } else {
                     url_str.clear();
                 }
-                if (!url_str.empty()) {
-                    if (url_str.find("://") == std::string::npos && url_str.find('.') != std::string::npos) {
-                        url_str = "https://" + url_str;
-                    }
-                    state->result.url = std::move(url_str);
-                    if (SendMessageW(state->hChkAuth, BM_GETCHECK, 0, 0) == BST_CHECKED) {
-                        state->result.username = get_window_text_utf8(state->hEditUser);
-                        state->result.password = get_window_text_utf8(state->hEditPass);
-                    }
-                    state->result.accepted = true;
+                if (url_str.empty()) {
+                    MessageBoxW(hwnd, L"Please enter a download URL.", L"Invalid URL", MB_OK | MB_ICONWARNING);
+                    SetFocus(state->hEditUrl);
+                    return 0;
                 }
+                if (url_str.find("://") == std::string::npos) {
+                    if (url_str.find('.') != std::string::npos || url_str.rfind("localhost", 0) == 0) {
+                        url_str = "https://" + url_str;
+                    } else {
+                        MessageBoxW(hwnd, L"Please enter a valid HTTP, HTTPS, or FTP URL.", L"Invalid URL", MB_OK | MB_ICONWARNING);
+                        SetFocus(state->hEditUrl);
+                        return 0;
+                    }
+                }
+                std::string lower_scheme = sys::ascii_tolower(url_str.substr(0, url_str.find("://")));
+                if (lower_scheme != "http" && lower_scheme != "https" && lower_scheme != "ftp" && lower_scheme != "ftps") {
+                    MessageBoxW(hwnd, L"Only HTTP, HTTPS, and FTP URLs are supported.", L"Unsupported Protocol", MB_OK | MB_ICONWARNING);
+                    SetFocus(state->hEditUrl);
+                    return 0;
+                }
+                state->result.url = std::move(url_str);
+                if (SendMessageW(state->hChkAuth, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+                    state->result.username = get_window_text_utf8(state->hEditUser);
+                    state->result.password = get_window_text_utf8(state->hEditPass);
+                }
+                state->result.accepted = true;
                 state->done = true;
                 DestroyWindow(hwnd);
                 return 0;

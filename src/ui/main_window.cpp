@@ -13,6 +13,7 @@
 #include "../core/batch_importer.hpp"
 #include "../core/site_logon.hpp"
 #include "../core/youtube_engine.hpp"
+#include "../core/win32_unicode.hpp"
 #include <gdk/gdkkeysyms.h>
 #include <future>
 #include <iomanip>
@@ -755,8 +756,8 @@ void MainWindow::refresh_downloads_list() {
         // Col 4: Transfer rate
         add_col_cell(3, format_speed(prog.speed_bytes_per_sec), 9);
 
-        // Col 5: Last Try Date
-        add_col_cell(4, "Today", 9);
+        // Col 5: Date Added
+        add_col_cell(4, sys::format_date_added(s->get_added_at()), 9);
 
         // Col 6: Description (Domain)
         std::string domain = s->get_url();
