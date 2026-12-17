@@ -154,7 +154,15 @@ private:
 
     std::string resolve_user_agent_for_url(const std::string& target_url) const;
     static bool is_googlevideo_url(const std::string& target_url);
-    bool download_audio_stream_to_file(const std::string& audio_url, const std::string& audio_tmp_path);
+    bool download_audio_stream_to_file(const std::string& audio_url,
+                                       const std::string& audio_tmp_path,
+                                       int64_t expected_size = 0);
+    std::string video_tmp_path_for(const std::string& dest_path) const;
+    std::string audio_tmp_path_for(const std::string& dest_path) const;
+    std::string audio_done_path_for(const std::string& dest_path) const;
+    std::string mux_tmp_path_for(const std::string& dest_path) const;
+    void cleanup_mux_staging_files(const std::string& dest_path) const;
+    bool has_unjoined_part_files() const;
 
     std::string id_;
     std::string url_;

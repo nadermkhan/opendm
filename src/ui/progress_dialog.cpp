@@ -600,7 +600,11 @@ void ProgressDialog::update_ui() {
     gtk_window_set_title(GTK_WINDOW(window_), ss_title.str().c_str());
 
     // Status line: classic IDM format
-    gtk_label_set_text(GTK_LABEL(label_status_), status_to_string(p.status).c_str());
+    std::string st_text = status_to_string(p.status);
+    if (p.status == SessionStatus::ERROR && !p.error_message.empty()) {
+        st_text += ": " + p.error_message;
+    }
+    gtk_label_set_text(GTK_LABEL(label_status_), st_text.c_str());
     gtk_label_set_text(GTK_LABEL(label_file_size_), format_bytes(p.total_size).c_str());
 
     // Downloaded line matching IDM: "4,360 MB ( 24,57 % )"

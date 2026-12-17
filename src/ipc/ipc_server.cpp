@@ -1367,6 +1367,7 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
 
     std::string dest_dir = info.dest_dir.empty() ? get_default_downloads_folder() : info.dest_dir;
     std::string dest_file = sys::path_to_utf8(sys::path_from_utf8(dest_dir) / sys::path_from_utf8(filename));
+    dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
     static std::atomic<uint64_t> counter{1};
     std::string id = "dl_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter.fetch_add(1));
 
@@ -1607,6 +1608,7 @@ std::string IpcServer::handle_request(const std::string& request) {
             std::string item_dir = json_get_str(item, "path");
             std::string eff_dir = item_dir.empty() ? dest_dir : item_dir;
             std::string dest_file = sys::path_to_utf8(sys::path_from_utf8(eff_dir) / sys::path_from_utf8(fn));
+            dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
             std::string id = "batch_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(batch_counter.fetch_add(1));
 
             auto session = std::make_shared<DownloadSession>(id, video_url, dest_file);

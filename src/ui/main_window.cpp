@@ -745,7 +745,7 @@ void MainWindow::refresh_downloads_list() {
             status_str = "Rebuilding";
             badge_class = "idm-badge-downloading";
         } else if (prog.status == SessionStatus::ERROR) {
-            status_str = "Error";
+            status_str = prog.error_message.empty() ? "Error" : ("Error: " + prog.error_message);
             badge_class = "idm-badge-paused";
         }
         add_col_cell(1, status_str, 9, badge_class);
@@ -1311,6 +1311,7 @@ void MainWindow::dispatch_next_prompt() {
                                 if (dest_file.empty()) {
                                     dest_file = (fs::path(prompt.destination_dir) / (prompt.filename.empty() ? "video.mp4" : prompt.filename)).string();
                                 }
+                                dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
                                 std::error_code ec;
                                 fs::create_directories(fs::path(dest_file).parent_path(), ec);
 
@@ -1345,6 +1346,7 @@ void MainWindow::dispatch_next_prompt() {
                                 if (dest_file.empty()) {
                                     dest_file = (fs::path(res.destination_dir) / (res.filename.empty() ? "download.bin" : res.filename)).string();
                                 }
+                                dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
                                 std::error_code ec;
                                 fs::create_directories(fs::path(dest_file).parent_path(), ec);
                                 static uint64_t counter = 1;
@@ -1379,6 +1381,7 @@ void MainWindow::dispatch_next_prompt() {
             if (dest_file.empty()) {
                 dest_file = (fs::path(res.destination_dir) / (res.filename.empty() ? "download.bin" : res.filename)).string();
             }
+            dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
 
             std::error_code ec;
             fs::create_directories(fs::path(dest_file).parent_path(), ec);
@@ -1435,6 +1438,7 @@ void MainWindow::on_add_url_clicked() {
             if (res.bypass_prompt) {
                 std::string dest_dir = res.path.empty() ? default_dir : res.path;
                 std::string dest_file = (fs::path(dest_dir) / (res.filename.empty() ? "video.mp4" : res.filename)).string();
+                dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
 
                 std::error_code ec;
                 fs::create_directories(fs::path(dest_file).parent_path(), ec);
@@ -1511,6 +1515,7 @@ void MainWindow::add_download_url(const std::string& url, const std::string& pat
             : DownloadSession::sanitize_filename(DownloadSession::url_decode(filename));
 
         std::string dest_path = dest_dir + "/" + fname;
+        dest_path = QueueManager::instance().make_unique_destination_path(dest_path);
         static uint64_t counter = 1;
         std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++);
 

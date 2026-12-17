@@ -814,6 +814,13 @@ void DownloadSession::cancel() {
     stop_and_join_locked();
 
     chunk_manager_.cleanup_temp_files();
+    std::string dest_copy;
+    {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        dest_copy = destination_path_;
+    }
+    cleanup_mux_staging_files(dest_copy);
+    audio_download_complete_ = false;
 
     status_ = SessionStatus::IDLE;
     current_speed_ = 0;
@@ -840,12 +847,7 @@ bool DownloadSession::redownload() {
         audio_download_complete_ = false;
         total_size_ = -1;
         supports_ranges_ = false;
-        std::error_code ec;
-        if (!dest_copy.empty()) {
-            fs::remove(sys::path_from_utf8(dest_copy + ".video.tmp"), ec);
-            fs::remove(sys::path_from_utf8(dest_copy + ".audio.tmp"), ec);
-            fs::remove(sys::path_from_utf8(dest_copy + ".audio.tmp.done"), ec);
-        }
+        cleanup_mux_staging_files(dest_copy);
     }
     return start();
 }
@@ -1247,10 +1249,7 @@ bool DownloadSession::resolve_youtube_lazy_streams(bool force_refresh, std::stri
         (prev_v_itag != 0 && prev_v_itag != new_v_itag) ||
         (prev_a_itag != 0 && prev_a_itag != new_a_itag);
     if (track_changed && !cur_dest.empty()) {
-        std::error_code ec;
-        fs::remove(sys::path_from_utf8(cur_dest + ".video.tmp"), ec);
-        fs::remove(sys::path_from_utf8(cur_dest + ".audio.tmp"), ec);
-        fs::remove(sys::path_from_utf8(cur_dest + ".audio.tmp.done"), ec);
+        cleanup_mux_staging_files(cur_dest);
         audio_download_complete_ = false;
         chunk_manager_.reset();
     }
@@ -1335,17 +1334,18 @@ void DownloadSession::run_session() {
         std::string aud_url_check;
         {
             std::lock_guard<std::mutex> lock(meta_mutex_);
-            vid_tmp_check = destination_path_ + ".video.tmp";
-            aud_tmp_check = destination_path_ + ".audio.tmp";
-            aud_done_check = destination_path_ + ".audio.tmp.done";
+            vid_tmp_check = video_tmp_path_for(destination_path_);
+            aud_tmp_check = audio_tmp_path_for(destination_path_);
+            aud_done_check = audio_done_path_for(destination_path_);
             aud_url_check = audio_stream_url_;
         }
 
-        // If a previous run downloaded video+audio cleanly and failed only during muxing, retry mux directly
+        // If a previous run joined video+audio cleanly and failed only during muxing, retry mux directly
         {
             std::error_code ec;
             if (!aud_url_check.empty() &&
                 chunk_manager_.all_chunks_completed() &&
+                !has_unjoined_part_files() &&
                 fs::exists(sys::path_from_utf8(vid_tmp_check), ec) &&
                 fs::exists(sys::path_from_utf8(aud_tmp_check), ec) &&
                 fs::exists(sys::path_from_utf8(aud_done_check), ec)) {
@@ -1383,12 +1383,7 @@ void DownloadSession::run_session() {
                 std::lock_guard<std::mutex> lock(meta_mutex_);
                 dest_copy = destination_path_;
             }
-            std::error_code ec;
-            if (!dest_copy.empty()) {
-                fs::remove(sys::path_from_utf8(dest_copy + ".video.tmp"), ec);
-                fs::remove(sys::path_from_utf8(dest_copy + ".audio.tmp"), ec);
-                fs::remove(sys::path_from_utf8(dest_copy + ".audio.tmp.done"), ec);
-            }
+            cleanup_mux_staging_files(dest_copy);
             audio_download_complete_ = false;
         }
 
@@ -1461,11 +1456,15 @@ void DownloadSession::run_session() {
 
         std::string audio_url;
         std::string audio_tmp_path;
+        std::string audio_done_path;
+        int64_t audio_expected_sz = 0;
         {
             std::lock_guard<std::mutex> lock(meta_mutex_);
             audio_url = audio_stream_url_;
+            audio_expected_sz = yt_audio_expected_size_;
             if (!audio_url.empty()) {
-                audio_tmp_path = destination_path_ + ".audio.tmp";
+                audio_tmp_path = audio_tmp_path_for(destination_path_);
+                audio_done_path = audio_done_path_for(destination_path_);
             }
         }
 
@@ -1474,15 +1473,30 @@ void DownloadSession::run_session() {
         std::thread audio_thread;
         if (!audio_url.empty() &&
             (!is_googlevideo_url(audio_url) || (audio_url.find("sabr=1") == std::string::npos && audio_url.find("sabr=2") == std::string::npos))) {
-            audio_thread = std::thread([this, audio_url, audio_tmp_path, &audio_http_code]() {
-                if (download_audio_stream_to_file(audio_url, audio_tmp_path)) {
-                    std::ofstream done_marker(sys::path_from_utf8(audio_tmp_path + ".done"), std::ios::binary | std::ios::trunc);
-                    audio_download_complete_.store(true);
-                } else if (!stop_requested_ && !pause_requested_) {
-                    // Propagate audio failure if needed
-                    audio_http_code.store(last_worker_http_code_.load());
+            std::error_code ec;
+            fs::path a_tmp_p = sys::path_from_utf8(audio_tmp_path);
+            fs::path a_done_p = sys::path_from_utf8(audio_done_path);
+            bool cached_audio_ok = fs::exists(a_done_p, ec) && fs::exists(a_tmp_p, ec);
+            if (cached_audio_ok) {
+                uint64_t fsz = fs::file_size(a_tmp_p, ec);
+                if (ec || fsz == 0 || (audio_expected_sz > 0 && static_cast<int64_t>(fsz) != audio_expected_sz)) {
+                    cached_audio_ok = false;
+                    fs::remove(a_done_p, ec);
                 }
-            });
+            }
+            if (cached_audio_ok) {
+                audio_download_complete_.store(true);
+            } else {
+                audio_thread = std::thread([this, audio_url, audio_tmp_path, audio_done_path, audio_expected_sz, &audio_http_code]() {
+                    if (download_audio_stream_to_file(audio_url, audio_tmp_path, audio_expected_sz)) {
+                        std::ofstream done_marker(sys::path_from_utf8(audio_done_path), std::ios::binary | std::ios::trunc);
+                        audio_download_complete_.store(true);
+                    } else if (!stop_requested_ && !pause_requested_) {
+                        // Propagate audio failure if needed
+                        audio_http_code.store(last_worker_http_code_.load());
+                    }
+                });
+            }
         }
 
         dynamic_split_loop();
@@ -1952,7 +1966,51 @@ void DownloadSession::dynamic_split_loop() {
     }
 }
 
-bool DownloadSession::download_audio_stream_to_file(const std::string& audio_url, const std::string& audio_tmp_path) {
+std::string DownloadSession::video_tmp_path_for(const std::string& dest_path) const {
+    if (dest_path.empty()) return {};
+    return dest_path + "." + id_ + ".video.tmp";
+}
+
+std::string DownloadSession::audio_tmp_path_for(const std::string& dest_path) const {
+    if (dest_path.empty()) return {};
+    return dest_path + "." + id_ + ".audio.tmp";
+}
+
+std::string DownloadSession::audio_done_path_for(const std::string& dest_path) const {
+    if (dest_path.empty()) return {};
+    return dest_path + "." + id_ + ".audio.tmp.done";
+}
+
+std::string DownloadSession::mux_tmp_path_for(const std::string& dest_path) const {
+    if (dest_path.empty()) return {};
+    fs::path dp = sys::path_from_utf8(dest_path);
+    std::string ext = sys::path_to_utf8(dp.extension());
+    if (ext.empty()) ext = ".mp4";
+    return dest_path + "." + id_ + ".mux" + ext;
+}
+
+void DownloadSession::cleanup_mux_staging_files(const std::string& dest_path) const {
+    if (dest_path.empty()) return;
+    std::error_code ec;
+    fs::remove(sys::path_from_utf8(video_tmp_path_for(dest_path)), ec);
+    fs::remove(sys::path_from_utf8(audio_tmp_path_for(dest_path)), ec);
+    fs::remove(sys::path_from_utf8(audio_done_path_for(dest_path)), ec);
+    fs::remove(sys::path_from_utf8(mux_tmp_path_for(dest_path)), ec);
+}
+
+bool DownloadSession::has_unjoined_part_files() const {
+    std::error_code ec;
+    for (const auto& c : chunk_manager_.get_chunks_snapshot()) {
+        if (!c.temp_filepath.empty() && fs::exists(sys::path_from_utf8(c.temp_filepath), ec)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DownloadSession::download_audio_stream_to_file(const std::string& audio_url,
+                                                      const std::string& audio_tmp_path,
+                                                      int64_t expected_size) {
     if (audio_url.empty()) return false;
 
     fs::path audio_p = sys::path_from_utf8(audio_tmp_path);
@@ -1967,9 +2025,18 @@ bool DownloadSession::download_audio_stream_to_file(const std::string& audio_url
         if (!ec) existing_sz = static_cast<int64_t>(fsz);
     }
 
+    if (expected_size > 0 && existing_sz == expected_size) {
+        return true;
+    }
+    bool truncate_existing = (expected_size > 0 && existing_sz > expected_size);
+    if (truncate_existing) {
+        existing_sz = 0;
+    }
+
     // Declare buffer BEFORE ofstream so ofstream flushes/closes BEFORE buffer frees on early return
     std::vector<char> file_buf(2 * 1024 * 1024);
-    std::ios_base::openmode mode = std::ios::binary | std::ios::out | (existing_sz > 0 ? std::ios::app : std::ios::trunc);
+    std::ios_base::openmode mode = std::ios::binary | std::ios::out |
+        ((existing_sz > 0 && !truncate_existing) ? std::ios::app : std::ios::trunc);
     std::ofstream afp(audio_p, mode);
     if (!afp.is_open()) return false;
     afp.rdbuf()->pubsetbuf(file_buf.data(), static_cast<std::streamsize>(file_buf.size()));
@@ -1984,8 +2051,9 @@ bool DownloadSession::download_audio_stream_to_file(const std::string& audio_url
 
     constexpr int64_t SEG_SIZE = 4 * 1024 * 1024;
     int64_t cur_off = existing_sz;
-    int64_t total_audio_sz = -1;
+    int64_t total_audio_sz = (expected_size > 0) ? expected_size : -1;
     bool audio_dl_ok = true;
+    bool restarted_from_zero = false;
 
     std::string aua = resolve_user_agent_for_url(audio_url);
     curl_easy_setopt(acurl, CURLOPT_URL, audio_url.c_str());
@@ -2047,6 +2115,28 @@ bool DownloadSession::download_audio_stream_to_file(const std::string& audio_url
         }
 
         if (ares != CURLE_OK || (http_code != 200 && http_code != 206)) {
+            if (ares == CURLE_OK && http_code == 416 && cur_off > 0) {
+                // Server rejected tail Range because file on disk is already >= remote length.
+                if (a_hdr_state.range_total > 0 && cur_off == a_hdr_state.range_total) {
+                    total_audio_sz = a_hdr_state.range_total;
+                    audio_dl_ok = true;
+                    break;
+                }
+                if (!restarted_from_zero) {
+                    restarted_from_zero = true;
+                    afp.close();
+                    afp.open(audio_p, std::ios::binary | std::ios::out | std::ios::trunc);
+                    if (!afp.is_open()) {
+                        audio_dl_ok = false;
+                        break;
+                    }
+                    afp.rdbuf()->pubsetbuf(file_buf.data(), static_cast<std::streamsize>(file_buf.size()));
+                    cur_off = 0;
+                    total_audio_sz = (a_hdr_state.range_total > 0) ? a_hdr_state.range_total : -1;
+                    retries = 0;
+                    continue;
+                }
+            }
             if (retries < 6 && http_code < 400) {
                 retries++;
                 std::this_thread::sleep_for(std::chrono::milliseconds(300 * retries));
@@ -2109,11 +2199,13 @@ void DownloadSession::assemble_file() {
     std::string fn;
     std::string audio_url;
     int64_t sz = total_size_.load();
+    int64_t audio_expected_sz = 0;
     {
         std::lock_guard<std::mutex> lock(meta_mutex_);
         dest_path = destination_path_;
         fn = filename_;
         audio_url = audio_stream_url_;
+        audio_expected_sz = yt_audio_expected_size_;
     }
 
     if (!audio_url.empty() &&
@@ -2123,13 +2215,18 @@ void DownloadSession::assemble_file() {
     }
 
     std::error_code ec;
-    std::string video_tmp = dest_path + ".video.tmp";
-    std::string audio_tmp = dest_path + ".audio.tmp";
+    std::string video_tmp = video_tmp_path_for(dest_path);
+    std::string audio_tmp = audio_tmp_path_for(dest_path);
+    std::string audio_done = audio_done_path_for(dest_path);
+    std::string mux_tmp = mux_tmp_path_for(dest_path);
     fs::path dest_p = sys::path_from_utf8(dest_path);
     fs::path video_tmp_p = sys::path_from_utf8(video_tmp);
     fs::path audio_tmp_p = sys::path_from_utf8(audio_tmp);
+    fs::path audio_done_p = sys::path_from_utf8(audio_done);
+    fs::path mux_tmp_p = sys::path_from_utf8(mux_tmp);
 
     bool already_joined_for_mux_retry = !audio_url.empty() &&
+        !has_unjoined_part_files() &&
         fs::exists(video_tmp_p, ec) && fs::exists(audio_tmp_p, ec);
 
     double join_weight = audio_url.empty() ? 1.0 : 0.70;
@@ -2186,8 +2283,21 @@ void DownloadSession::assemble_file() {
     // Mux separate adaptive audio track if present
     if (!audio_url.empty()) {
         bool audio_dl_ok = audio_download_complete_.load();
+        if (!audio_dl_ok && fs::exists(audio_done_p, ec) && fs::exists(audio_tmp_p, ec)) {
+            uint64_t fsz = fs::file_size(audio_tmp_p, ec);
+            if (!ec && fsz > 0 && (audio_expected_sz <= 0 || static_cast<int64_t>(fsz) == audio_expected_sz)) {
+                audio_dl_ok = true;
+                audio_download_complete_.store(true);
+            } else {
+                fs::remove(audio_done_p, ec);
+            }
+        }
         if (!audio_dl_ok) {
-            audio_dl_ok = download_audio_stream_to_file(audio_url, audio_tmp);
+            audio_dl_ok = download_audio_stream_to_file(audio_url, audio_tmp, audio_expected_sz);
+            if (audio_dl_ok) {
+                std::ofstream done_marker(audio_done_p, std::ios::binary | std::ios::trunc);
+                audio_download_complete_.store(true);
+            }
         }
 
         if (stop_requested_ || pause_requested_) {
@@ -2224,7 +2334,7 @@ void DownloadSession::assemble_file() {
 
         std::string mux_err;
         bool mux_ok = MediaMuxer::mux_streams(
-            video_tmp, audio_tmp, dest_path,
+            video_tmp, audio_tmp, mux_tmp,
             [this](double pct) {
                 std::function<void(const DownloadProgress&)> cb;
                 DownloadProgress prog = get_progress();
@@ -2239,14 +2349,18 @@ void DownloadSession::assemble_file() {
             &mux_err);
 
         uint64_t v_sz = fs::exists(video_tmp_p, ec) ? fs::file_size(video_tmp_p, ec) : 0;
-        uint64_t out_sz = fs::exists(dest_p, ec) ? fs::file_size(dest_p, ec) : 0;
+        uint64_t out_sz = fs::exists(mux_tmp_p, ec) ? fs::file_size(mux_tmp_p, ec) : 0;
 
-        if (mux_ok && out_sz >= static_cast<uint64_t>(v_sz * 0.90)) {
+        if (mux_ok && out_sz >= static_cast<uint64_t>(v_sz * 0.90) &&
+            sys::atomic_replace_file(mux_tmp_p, dest_p, ec)) {
             fs::remove(video_tmp_p, ec);
             fs::remove(audio_tmp_p, ec);
-            fs::remove(sys::path_from_utf8(audio_tmp + ".done"), ec);
+            fs::remove(audio_done_p, ec);
         } else {
-            fs::remove(dest_p, ec);
+            if (mux_ok && out_sz >= static_cast<uint64_t>(v_sz * 0.90) && mux_err.empty()) {
+                mux_err = "Failed to finalize muxed output file: " + ec.message();
+            }
+            fs::remove(mux_tmp_p, ec);
             status_ = SessionStatus::ERROR;
             {
                 std::lock_guard<std::mutex> lock(meta_mutex_);

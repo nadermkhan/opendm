@@ -905,6 +905,45 @@ int main(int argc, char* argv[]) {
         std::cout << "  [PASS] Date formatting, legacy timestamps, duplicate checks & unique paths verified." << std::endl;
     }
 
+    // 19. Session-Scoped Mux Staging Isolation & Cancel Cleanup
+    std::cout << "[Test 19] Session-Scoped Mux Staging Isolation..." << std::endl;
+    {
+        fs::path mux_dir = fs::temp_directory_path() / "opendm_mux_isolation_test";
+        std::error_code ec;
+        fs::remove_all(mux_dir, ec);
+        fs::create_directories(mux_dir, ec);
+
+        std::string shared_dest = opendm::sys::path_to_utf8(mux_dir / "movie.mp4");
+        auto sa = std::make_shared<opendm::DownloadSession>("mux_sess_a", "https://example.com/v1.mp4", shared_dest);
+        auto sb = std::make_shared<opendm::DownloadSession>("mux_sess_b", "https://example.com/v2.mp4", shared_dest);
+
+        auto touch = [](const std::string& p) {
+            std::ofstream ofs(opendm::sys::path_from_utf8(p), std::ios::binary);
+            ofs << "data";
+        };
+        touch(shared_dest + ".mux_sess_a.video.tmp");
+        touch(shared_dest + ".mux_sess_a.audio.tmp");
+        touch(shared_dest + ".mux_sess_a.audio.tmp.done");
+        touch(shared_dest + ".mux_sess_b.video.tmp");
+        touch(shared_dest + ".mux_sess_b.audio.tmp");
+        touch(shared_dest + ".mux_sess_b.audio.tmp.done");
+
+        sa->cancel();
+
+        assert(!fs::exists(opendm::sys::path_from_utf8(shared_dest + ".mux_sess_a.video.tmp"), ec));
+        assert(!fs::exists(opendm::sys::path_from_utf8(shared_dest + ".mux_sess_a.audio.tmp"), ec));
+        assert(!fs::exists(opendm::sys::path_from_utf8(shared_dest + ".mux_sess_a.audio.tmp.done"), ec));
+        assert(fs::exists(opendm::sys::path_from_utf8(shared_dest + ".mux_sess_b.video.tmp"), ec));
+        assert(fs::exists(opendm::sys::path_from_utf8(shared_dest + ".mux_sess_b.audio.tmp"), ec));
+        assert(fs::exists(opendm::sys::path_from_utf8(shared_dest + ".mux_sess_b.audio.tmp.done"), ec));
+
+        sb->cancel();
+        assert(!fs::exists(opendm::sys::path_from_utf8(shared_dest + ".mux_sess_b.video.tmp"), ec));
+
+        fs::remove_all(mux_dir, ec);
+        std::cout << "  [PASS] Session-scoped mux staging isolation verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }
