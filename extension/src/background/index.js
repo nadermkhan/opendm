@@ -242,63 +242,80 @@ ext.contextMenus?.onClicked?.addListener((info, tab) => {
   })().catch(() => {});
 });
 
+function formatNativeError(err, fallback = "Native host unreachable") {
+  const msg = String(err?.message || "").trim();
+  if (!msg || /unexpected error/i.test(msg)) {
+    return "OpenDM native host failed to respond. Run install_native_host.sh (or opendm --register-native-host) and verify opendm-native-host is runnable.";
+  }
+  return msg || fallback;
+}
+
 ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== "string") return false;
 
   void (async () => {
-    await ensureHydrated();
-    switch (msg.type) {
-      case "OPENDM_HOST_PING": {
-        try {
-          const resp = await sendNativeMessage(NATIVE_HOST_NAME, buildHostPing());
-          sendResponse({ connected: resp?.status === "ok", ...resp });
-        } catch (err) {
-          sendResponse({ connected: false, error: err?.message || "Native host unreachable" });
+    try {
+      await ensureHydrated();
+      switch (msg.type) {
+        case "OPENDM_HOST_PING": {
+          try {
+            const resp = await sendNativeMessage(NATIVE_HOST_NAME, buildHostPing());
+            sendResponse({ connected: resp?.status === "ok", ...resp });
+          } catch (err) {
+            sendResponse({ connected: false, error: formatNativeError(err, "Native host unreachable") });
+          }
+          break;
         }
-        break;
-      }
 
-      case "OPENDM_LAUNCH_APP": {
-        try {
-          const resp = await sendNativeMessage(NATIVE_HOST_NAME, buildLaunchApp());
-          sendResponse(resp || { status: "error" });
-        } catch (err) {
-          sendResponse({ status: "error", message: err?.message || "Launch failed" });
+        case "OPENDM_LAUNCH_APP": {
+          try {
+            const resp = await sendNativeMessage(NATIVE_HOST_NAME, buildLaunchApp());
+            sendResponse(resp || { status: "error", message: "Empty response from native host" });
+          } catch (err) {
+            sendResponse({ status: "error", message: formatNativeError(err, "Launch failed") });
+          }
+          break;
         }
-        break;
-      }
 
-      case "OPENDM_GET_TAB_STATE": {
-        const settings = await getSettings();
-        const activeTab = sender?.tab || (await getActiveTab());
-        const tabUrl = activeTab?.url || "";
-        const tabId = activeTab?.id ?? -1;
-        const { hostname, disabled } = await getTabDisabledState(tabUrl);
-        const media = tabId >= 0 ? await getTabMedia(tabId) : [];
-        let hostStatus = { connected: false, app_running: false };
-        try {
-          const ping = await sendNativeMessage(NATIVE_HOST_NAME, buildHostPing());
-          hostStatus = { connected: ping?.status === "ok", app_running: Boolean(ping?.app_running) };
-        } catch {
-          // Offline / not registered yet
+        case "OPENDM_GET_TAB_STATE": {
+          const settings = await getSettings();
+          const activeTab = sender?.tab || (await getActiveTab());
+          const tabUrl = activeTab?.url || "";
+          const tabId = activeTab?.id ?? -1;
+          const { hostname, disabled } = await getTabDisabledState(tabUrl);
+          const media = tabId >= 0 ? await getTabMedia(tabId) : [];
+          let hostStatus = { connected: false, app_running: false, error: "" };
+          try {
+            const ping = await sendNativeMessage(NATIVE_HOST_NAME, buildHostPing());
+            hostStatus = {
+              connected: ping?.status === "ok",
+              app_running: Boolean(ping?.app_running),
+              error: ping?.status === "ok" ? "" : ping?.message || "",
+            };
+          } catch (err) {
+            hostStatus = {
+              connected: false,
+              app_running: false,
+              error: formatNativeError(err, "Native host unreachable"),
+            };
+          }
+          sendResponse({
+            settings,
+            tabId,
+            tabUrl,
+            pageTitle: activeTab?.title || "",
+            hostname,
+            siteDisabled: disabled,
+            isYouTube: isYouTubePageUrl(tabUrl),
+            videoId: extractYouTubeVideoId(tabUrl),
+            playlistId: isYouTubePlaylistUrl(tabUrl) ? extractYouTubePlaylistId(tabUrl) : "",
+            isYouTubePlaylist: isYouTubePlaylistUrl(tabUrl),
+            isYouTubePurePlaylist: isYouTubePurePlaylistUrl(tabUrl),
+            media,
+            hostStatus,
+          });
+          break;
         }
-        sendResponse({
-          settings,
-          tabId,
-          tabUrl,
-          pageTitle: activeTab?.title || "",
-          hostname,
-          siteDisabled: disabled,
-          isYouTube: isYouTubePageUrl(tabUrl),
-          videoId: extractYouTubeVideoId(tabUrl),
-          playlistId: isYouTubePlaylistUrl(tabUrl) ? extractYouTubePlaylistId(tabUrl) : "",
-          isYouTubePlaylist: isYouTubePlaylistUrl(tabUrl),
-          isYouTubePurePlaylist: isYouTubePurePlaylistUrl(tabUrl),
-          media,
-          hostStatus,
-        });
-        break;
-      }
 
       case "OPENDM_GET_PANEL_DATA": {
         const settings = await getSettings();
@@ -397,7 +414,7 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
           await setCachedYouTubeInfo(url, videoId, resp);
           sendResponse(resp);
         } catch (err) {
-          sendResponse({ status: "error", message: err?.message || "YouTube extraction failed" });
+          sendResponse({ status: "error", message: formatNativeError(err, "YouTube extraction failed") });
         }
         break;
       }
@@ -419,7 +436,7 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
           });
           sendResponse(resp);
         } catch (err) {
-          sendResponse({ status: "error", message: err?.message || "Download handoff failed" });
+          sendResponse({ status: "error", message: formatNativeError(err, "Download handoff failed") });
         }
         break;
       }
@@ -438,7 +455,7 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
           );
           sendResponse(resp);
         } catch (err) {
-          sendResponse({ status: "error", message: err?.message || "Playlist handoff failed" });
+          sendResponse({ status: "error", message: formatNativeError(err, "Playlist handoff failed") });
         }
         break;
       }
@@ -449,7 +466,7 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
           const resp = await handleScanAndBatchDownload(tab, Boolean(msg.selectedOnly));
           sendResponse(resp);
         } catch (err) {
-          sendResponse({ status: "error", message: err?.message || "Batch download failed" });
+          sendResponse({ status: "error", message: formatNativeError(err, "Batch download failed") });
         }
         break;
       }
@@ -457,6 +474,13 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
       default:
         sendResponse({ status: "error", message: "Unknown message type" });
         break;
+      }
+    } catch (err) {
+      try {
+        sendResponse({ status: "error", message: formatNativeError(err, "Background message handler failed") });
+      } catch {
+        // Channel already closed
+      }
     }
   })();
 

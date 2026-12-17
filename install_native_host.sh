@@ -90,9 +90,13 @@ done
 
 for dir in \
     "$HOME/.mozilla/native-messaging-hosts" \
+    "$XDG_CFG/mozilla/native-messaging-hosts" \
     "$HOME/.librewolf/native-messaging-hosts"; do
     write_firefox_manifest "$dir/${HOST_NAME}.json"
 done
+if [ "$XDG_CFG" != "$HOME/.config" ]; then
+    write_firefox_manifest "$HOME/.config/mozilla/native-messaging-hosts/${HOST_NAME}.json"
+fi
 
 echo "============================================================"
 echo " OpenDM Native Messaging Host registered!"

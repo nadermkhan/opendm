@@ -21,12 +21,10 @@ mkdir -p "$HOME/.local/share/applications"
 mkdir -p "$HOME/.local/share/icons/hicolor"
 mkdir -p "$HOME/.local/share/opendm/ui_assets"
 
-cp "$BIN_SRC_DIR/opendm" "$HOME/.local/bin/opendm"
-chmod +x "$HOME/.local/bin/opendm"
+install -m 755 "$BIN_SRC_DIR/opendm" "$HOME/.local/bin/opendm"
 
 if [ -x "$BIN_SRC_DIR/opendm-native-host" ]; then
-    cp "$BIN_SRC_DIR/opendm-native-host" "$HOME/.local/bin/opendm-native-host"
-    chmod +x "$HOME/.local/bin/opendm-native-host"
+    install -m 755 "$BIN_SRC_DIR/opendm-native-host" "$HOME/.local/bin/opendm-native-host"
 fi
 
 if [ -d "$SCRIPT_DIR/data/icons/hicolor" ]; then

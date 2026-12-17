@@ -261,6 +261,7 @@ NativeHostSetupResult register_native_messaging_hosts(const NativeHostSetupOptio
         {"Vivaldi",        xdg_cfg / "vivaldi" / "NativeMessagingHosts",                      false},
         {"Opera",          xdg_cfg / "opera" / "NativeMessagingHosts",                        false},
         {"Firefox",        home_path / ".mozilla" / "native-messaging-hosts",                 true},
+        {"Firefox (XDG)",  xdg_cfg / "mozilla" / "native-messaging-hosts",                    true},
         {"LibreWolf",      home_path / ".librewolf" / "native-messaging-hosts",               true},
     };
 
@@ -307,8 +308,13 @@ bool is_native_host_registered() {
     std::string home = sys::get_env_utf8("HOME");
     std::error_code ec;
     if (!home.empty()) {
-        fs::path firefox_user = sys::path_from_utf8(home) / ".mozilla" / "native-messaging-hosts" / "com.opendm.host.json";
-        if (fs::exists(firefox_user, ec)) return true;
+        fs::path home_path = sys::path_from_utf8(home);
+        fs::path xdg_cfg = sys::get_env_utf8("XDG_CONFIG_HOME").empty()
+            ? (home_path / ".config")
+            : sys::path_from_utf8(sys::get_env_utf8("XDG_CONFIG_HOME"));
+        fs::path firefox_user = home_path / ".mozilla" / "native-messaging-hosts" / "com.opendm.host.json";
+        fs::path firefox_xdg = xdg_cfg / "mozilla" / "native-messaging-hosts" / "com.opendm.host.json";
+        if (fs::exists(firefox_user, ec) || fs::exists(firefox_xdg, ec)) return true;
     }
     return fs::exists("/usr/lib/mozilla/native-messaging-hosts/com.opendm.host.json", ec) ||
            fs::exists("/etc/opt/chrome/native-messaging-hosts/com.opendm.host.json", ec);

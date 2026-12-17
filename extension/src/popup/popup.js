@@ -45,6 +45,7 @@ function renderHostStatus(hostStatus) {
     dot.classList.add("dot-err");
     txt.textContent = "OpenDM native host not detected";
     help.textContent =
+      hostStatus?.error ||
       "Open OpenDM Settings -> Register Browser Extension Host (or run install_native_host.sh on Linux).";
     help.classList.remove("hidden");
     launchBtn.textContent = "Retry";
@@ -346,7 +347,13 @@ async function fetchYouTubeFormats() {
 }
 
 async function init() {
-  currentState = await sendBg({ type: "OPENDM_GET_TAB_STATE" });
+  try {
+    currentState = await sendBg({ type: "OPENDM_GET_TAB_STATE" });
+  } catch (err) {
+    renderHostStatus({ connected: false, app_running: false, error: err?.message });
+    showFeedback(err?.message || "Could not initialize extension");
+    return;
+  }
   if (!currentState) return;
 
   renderHostStatus(currentState.hostStatus);
@@ -415,8 +422,18 @@ async function init() {
   el("btn-launch").addEventListener("click", async () => {
     const btn = el("btn-launch");
     btn.disabled = true;
-    const res = await sendBg({ type: "OPENDM_LAUNCH_APP" });
-    renderHostStatus({ connected: true, app_running: Boolean(res?.app_running) });
+    try {
+      const res = await sendBg({ type: "OPENDM_LAUNCH_APP" });
+      if (res?.status === "ok") {
+        renderHostStatus({ connected: true, app_running: Boolean(res?.app_running) });
+      } else {
+        renderHostStatus({ connected: false, app_running: false, error: res?.message });
+        showFeedback(res?.message || "Could not connect to OpenDM native host");
+      }
+    } catch (err) {
+      renderHostStatus({ connected: false, app_running: false, error: err?.message });
+      showFeedback(err?.message || "Could not connect to OpenDM native host");
+    }
   });
 
   el("btn-fetch-yt").addEventListener("click", fetchYouTubeFormats);

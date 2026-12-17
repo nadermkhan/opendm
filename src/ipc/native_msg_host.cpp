@@ -423,7 +423,17 @@ int main(int argc, char* argv[]) {
             std::string vid = jreq.value("videoId", "");
             // Try running daemon first without spawning GUI, else run in-process extractor
             std::string response = opendm::IpcServer::send_command(raw, opendm::IpcServer::DEFAULT_SOCKET_PATH, 1);
-            if (opendm::is_ipc_connect_error(response)) {
+            bool fallback_local = opendm::is_ipc_connect_error(response);
+            if (!fallback_local) {
+                try {
+                    auto jresp = opendm::json::parse(response);
+                    if (jresp.value("status", "") == "error" &&
+                        jresp.value("message", "") == "Unknown action") {
+                        fallback_local = true;
+                    }
+                } catch (...) {}
+            }
+            if (fallback_local) {
                 response = opendm::IpcServer::extract_youtube_json(url, vid);
             }
             opendm::write_native_raw_json(response);

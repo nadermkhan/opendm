@@ -308,3 +308,40 @@ test("Popup UI exposes separate Video and Audio Only tabs for YouTube videos", (
   assert(js.includes("sortAudioOptions"));
   assert(js.includes('activeYtTab === "audio"'));
 });
+
+test("Background and popup handle native host errors without false connected state", () => {
+  const bg = fs.readFileSync(path.join(repoRoot, "extension/src/background/index.js"), "utf8");
+  const popup = fs.readFileSync(path.join(repoRoot, "extension/src/popup/popup.js"), "utf8");
+
+  assert(bg.includes("formatNativeError"));
+  assert(bg.includes("/unexpected error/i"));
+  assert(popup.includes('res?.status === "ok"'));
+  assert(!popup.includes("renderHostStatus({ connected: true, app_running: Boolean(res?.app_running) });\n  });"));
+});
+
+test("install_native_host.sh writes both legacy and XDG Firefox native messaging manifests", { skip: process.platform !== "linux" }, async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "opendm-nmh-home-"));
+  const tmpXdg = path.join(tmpHome, "xdg-cfg");
+  const fakeHost = path.join(tmpHome, "opendm-native-host");
+  t.after(() => fs.rmSync(tmpHome, { recursive: true, force: true }));
+
+  fs.writeFileSync(fakeHost, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  execFileSync("bash", [path.join(repoRoot, "install_native_host.sh"), fakeHost], {
+    env: { ...process.env, HOME: tmpHome, XDG_CONFIG_HOME: tmpXdg },
+  });
+
+  const legacyManifest = JSON.parse(
+    fs.readFileSync(path.join(tmpHome, ".mozilla/native-messaging-hosts/com.opendm.host.json"), "utf8")
+  );
+  const xdgManifest = JSON.parse(
+    fs.readFileSync(path.join(tmpXdg, "mozilla/native-messaging-hosts/com.opendm.host.json"), "utf8")
+  );
+  const dotConfigManifest = JSON.parse(
+    fs.readFileSync(path.join(tmpHome, ".config/mozilla/native-messaging-hosts/com.opendm.host.json"), "utf8")
+  );
+  assert.equal(legacyManifest.path, fakeHost);
+  assert.equal(xdgManifest.path, fakeHost);
+  assert.equal(dotConfigManifest.path, fakeHost);
+  assert.deepEqual(xdgManifest.allowed_extensions, ["extension@opendm.org"]);
+});
