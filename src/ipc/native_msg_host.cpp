@@ -267,6 +267,7 @@ bool ensure_opendm_running() {
     }
     if (pid == 0) {
         setsid();
+        signal(SIGCHLD, SIG_DFL);
         // Detach stdio from Chromium/Firefox native-messaging pipes cleanly
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) {

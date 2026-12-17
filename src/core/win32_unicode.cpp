@@ -1,6 +1,7 @@
 #include "win32_unicode.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -546,6 +547,7 @@ bool run_hidden_process(const std::string& exe_utf8,
     }
 
     if (pid == 0) {
+        signal(SIGCHLD, SIG_DFL);
         int devnull = open("/dev/null", O_RDONLY);
         if (devnull >= 0) {
             dup2(devnull, STDIN_FILENO);
@@ -604,7 +606,7 @@ bool run_hidden_process(const std::string& exe_utf8,
                             pos = nl + 1;
                         }
                     }
-                } else if (n == 0) {
+                } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
                     pipe_open = false;
                 }
             }
@@ -612,6 +614,9 @@ bool run_hidden_process(const std::string& exe_utf8,
         if (!reaped) {
             pid_t w = waitpid(pid, &status, WNOHANG);
             if (w == pid) {
+                reaped = true;
+            } else if (w < 0 && errno != EINTR) {
+                status = 0;
                 reaped = true;
             } else if (!pipe_open) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));

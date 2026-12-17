@@ -69,6 +69,10 @@ void ensure_console_attached_if_needed() {
 }
 
 int main(int argc, char* argv[]) {
+#ifndef _WIN32
+    // Ensure child exit status is reapable via waitpid() even if launched by a parent with SIG_IGN.
+    std::signal(SIGCHLD, SIG_DFL);
+#endif
     // Initialize libcurl
     curl_global_init(CURL_GLOBAL_ALL);
 

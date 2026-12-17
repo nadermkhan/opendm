@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <cassert>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #ifdef _WIN32
@@ -943,6 +944,20 @@ int main(int argc, char* argv[]) {
         fs::remove_all(mux_dir, ec);
         std::cout << "  [PASS] Session-scoped mux staging isolation verified." << std::endl;
     }
+
+#ifndef _WIN32
+    // 20. POSIX run_hidden_process Must Not Hang Under Inherited SIGCHLD == SIG_IGN
+    std::cout << "[Test 20] POSIX run_hidden_process SIGCHLD Resilience..." << std::endl;
+    {
+        auto prev_handler = std::signal(SIGCHLD, SIG_IGN);
+        int exit_code = -1;
+        bool ok = opendm::sys::run_hidden_process("/bin/true", {}, nullptr, nullptr, &exit_code);
+        std::signal(SIGCHLD, (prev_handler == SIG_ERR) ? SIG_DFL : prev_handler);
+        assert(ok);
+        assert(exit_code == 0);
+        std::cout << "  [PASS] POSIX run_hidden_process completed cleanly under SIG_IGN." << std::endl;
+    }
+#endif
 
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
