@@ -1,7 +1,28 @@
 #include "dpi_helper.hpp"
+#include <algorithm>
+#include <atomic>
 
 namespace opendm {
 namespace win32 {
+
+namespace {
+std::atomic<int> g_font_scale_percent{115};
+} // namespace
+
+void DpiHelper::set_font_scale_percent(int percent) {
+    g_font_scale_percent.store(std::clamp(percent, 100, 175), std::memory_order_relaxed);
+}
+
+int DpiHelper::get_font_scale_percent() {
+    return g_font_scale_percent.load(std::memory_order_relaxed);
+}
+
+UINT DpiHelper::apply_font_scale_to_dpi(UINT physical_dpi) {
+    UINT base = (physical_dpi > 0) ? physical_dpi : 96;
+    int pct = get_font_scale_percent();
+    if (pct == 100) return base;
+    return static_cast<UINT>(MulDiv(static_cast<int>(base), pct, 100));
+}
 
 void DpiHelper::init_dpi_awareness() {
     HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
@@ -34,6 +55,8 @@ void DpiHelper::init_dpi_awareness() {
 }
 
 UINT DpiHelper::get_dpi(HWND hwnd) {
+    UINT physical_dpi = 96;
+    bool resolved = false;
     if (hwnd) {
         HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
         if (hUser32) {
@@ -41,18 +64,23 @@ UINT DpiHelper::get_dpi(HWND hwnd) {
             auto pGetDpiForWindow = (GetDpiForWindowProc)GetProcAddress(hUser32, "GetDpiForWindow");
             if (pGetDpiForWindow) {
                 UINT dpi = pGetDpiForWindow(hwnd);
-                if (dpi > 0) return dpi;
+                if (dpi > 0) {
+                    physical_dpi = dpi;
+                    resolved = true;
+                }
             }
         }
     }
 
-    HDC hdc = GetDC(hwnd);
-    if (hdc) {
-        int dpi = GetDeviceCaps(hdc, LOGPIXELSX);
-        ReleaseDC(hwnd, hdc);
-        if (dpi > 0) return static_cast<UINT>(dpi);
+    if (!resolved) {
+        HDC hdc = GetDC(hwnd);
+        if (hdc) {
+            int dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+            ReleaseDC(hwnd, hdc);
+            if (dpi > 0) physical_dpi = static_cast<UINT>(dpi);
+        }
     }
-    return 96;
+    return apply_font_scale_to_dpi(physical_dpi);
 }
 
 int DpiHelper::scale(int val, UINT dpi) {

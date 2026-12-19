@@ -22,6 +22,30 @@ static const char* kCategories[] = {
     nullptr
 };
 
+static const int kFontScaleValues[] = {100, 115, 130, 145, 160, 175};
+static const char* kFontScaleLabels[] = {
+    "100% (Compact)",
+    "115% (Comfortable - Default)",
+    "130% (Large)",
+    "145% (Extra Large)",
+    "160% (Huge)",
+    "175% (Maximum)",
+    nullptr
+};
+
+guint font_scale_to_index(int percent) {
+    guint best_idx = 1;
+    int best_diff = 1000;
+    for (guint i = 0; i < 6; ++i) {
+        int d = std::abs(percent - kFontScaleValues[i]);
+        if (d < best_diff) {
+            best_diff = d;
+            best_idx = i;
+        }
+    }
+    return best_idx;
+}
+
 } // namespace
 
 void OptionsDialog::show(GtkWindow* parent, int initial_tab) {
@@ -128,6 +152,23 @@ GtkWidget* OptionsDialog::build_general_tab() {
     gtk_widget_set_tooltip_text(chk_skip_start_dialog_,
         "Automatically save to category folder and start downloading immediately without confirmation");
     gtk_box_append(GTK_BOX(vbox), chk_skip_start_dialog_);
+
+    GtkWidget* lbl_display = gtk_label_new("Accessibility and text readability:");
+    gtk_label_set_xalign(GTK_LABEL(lbl_display), 0.0f);
+    gtk_widget_set_margin_top(lbl_display, 8);
+    gtk_box_append(GTK_BOX(vbox), lbl_display);
+
+    GtkWidget* font_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget* lbl_font = gtk_label_new("UI Font Size:");
+    gtk_label_set_xalign(GTK_LABEL(lbl_font), 0.0f);
+    gtk_box_append(GTK_BOX(font_row), lbl_font);
+
+    combo_font_scale_ = gtk_drop_down_new_from_strings(kFontScaleLabels);
+    gtk_widget_set_hexpand(combo_font_scale_, TRUE);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(combo_font_scale_),
+        font_scale_to_index(QueueManager::instance().get_ui_font_scale_percent()));
+    gtk_box_append(GTK_BOX(font_row), combo_font_scale_);
+    gtk_box_append(GTK_BOX(vbox), font_row);
 
     return vbox;
 }
@@ -436,10 +477,18 @@ GtkWidget* OptionsDialog::build_scheduler_tab() {
 }
 
 void OptionsDialog::on_save_clicked() {
-    // 0. Save general automation preference
+    // 0. Save general automation & UI readability preferences
     if (chk_skip_start_dialog_) {
         bool skip_start = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_skip_start_dialog_));
         QueueManager::instance().set_show_download_start_dialog(!skip_start);
+    }
+    if (combo_font_scale_) {
+        guint f_idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(combo_font_scale_));
+        if (f_idx < 6) {
+            int pct = kFontScaleValues[f_idx];
+            QueueManager::instance().set_ui_font_scale_percent(pct);
+            UiAssets::apply_theme(pct);
+        }
     }
 
     // 1. Save selected category path

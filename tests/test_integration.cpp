@@ -8,6 +8,7 @@
 #include "cli/cli_parser.hpp"
 #include "ipc/ipc_server.hpp"
 #include "ui/selection_model.hpp"
+#include "ui/css_scaler.hpp"
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <cassert>
@@ -1066,6 +1067,52 @@ int main(int argc, char* argv[]) {
         sel.clear();
         assert(sel.empty());
         std::cout << "  [PASS] Multi-selection model behaviors verified." << std::endl;
+    }
+
+    // 23. UI Font Scale Persistence, Clamping & CSS Scaling
+    std::cout << "[Test 23] UI Font Scale Persistence & CSS Scaling..." << std::endl;
+    {
+        fs::path cfg_dir = fs::temp_directory_path() / "opendm_font_scale_test";
+        std::error_code ec;
+        fs::remove_all(cfg_dir, ec);
+        fs::create_directories(cfg_dir, ec);
+
+        auto& qm = opendm::QueueManager::instance();
+        const std::string prev_storage = qm.get_storage_path();
+        const int prev_scale = qm.get_ui_font_scale_percent();
+
+        qm.set_ui_font_scale_percent(50);
+        assert(qm.get_ui_font_scale_percent() == 100);
+        qm.set_ui_font_scale_percent(250);
+        assert(qm.get_ui_font_scale_percent() == 175);
+        qm.set_ui_font_scale_percent(145);
+        assert(qm.get_ui_font_scale_percent() == 145);
+
+        const std::string state_file = opendm::sys::path_to_utf8(cfg_dir / "downloads.json");
+        qm.clear_all();
+        qm.set_storage_path(state_file);
+        qm.set_ui_font_scale_percent(145);
+        assert(qm.save_to_file(state_file));
+
+        qm.set_ui_font_scale_percent(100);
+        assert(qm.load_from_file(state_file));
+        assert(qm.get_ui_font_scale_percent() == 145);
+
+        // Verify CSS rem scaling preserves identifiers like .idm-remember-frame and scales numeric rem values
+        const std::string sample_css =
+            ".idm-remember-frame { font-size: 0.90rem; padding: 0.5rem 1rem; }\n";
+        const std::string scaled_css = opendm::build_scaled_css(sample_css, 150);
+        assert(scaled_css.find(".idm-remember-frame") != std::string::npos);
+        assert(scaled_css.find("1.350rem") != std::string::npos);
+        assert(scaled_css.find("0.750rem") != std::string::npos);
+        assert(scaled_css.find("1.500rem") != std::string::npos);
+        assert(scaled_css.find("Dynamic UI font scale (150%)") != std::string::npos);
+
+        qm.clear_all();
+        qm.set_storage_path(prev_storage);
+        qm.set_ui_font_scale_percent(prev_scale);
+        fs::remove_all(cfg_dir, ec);
+        std::cout << "  [PASS] UI font scale persistence, clamping & CSS scaling verified." << std::endl;
     }
 
     std::cout << "All Subsystem Integration tests passed!" << std::endl;

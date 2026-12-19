@@ -53,6 +53,8 @@ public:
     void on_speed_limiter();
     void on_scheduler();
     void on_options(int initial_tab = 0);
+    void adjust_font_scale(int delta_percent);
+    void set_font_scale(int percent);
     void on_site_grabber();
     void on_zip_preview();
     void on_batch_import();

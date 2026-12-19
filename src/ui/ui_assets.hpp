@@ -23,8 +23,11 @@ public:
         bool is_primary = false,
         bool has_dropdown = false);
 
-    // Applies the modern GTK CSS theme
-    static void apply_theme();
+    // Applies the modern GTK CSS theme with optional font scale percentage (100..175)
+    static void apply_theme(int font_scale_percent = 115);
+
+    // Scales rem tokens in base CSS by font_scale_percent (pure helper, safe for tests)
+    static std::string build_scaled_css(const std::string& base_css, int font_scale_percent);
 };
 
 } // namespace opendm

@@ -159,6 +159,10 @@ public:
     void set_show_download_start_dialog(bool show);
     bool is_show_download_start_dialog() const;
 
+    // UI font scale percentage (100..175, default 115 for improved readability)
+    void set_ui_font_scale_percent(int percent);
+    int get_ui_font_scale_percent() const;
+
     // Category folder lookup and collision-safe auto-destination path resolution
     std::string get_category_save_dir(const std::string& category) const;
     std::string resolve_auto_destination_path(const std::string& url,
@@ -214,6 +218,7 @@ private:
     std::atomic<size_t> default_max_connections_{16};
     std::atomic<bool> show_completion_dialog_{true};
     std::atomic<bool> show_download_start_dialog_{true};
+    std::atomic<int> ui_font_scale_percent_{115};
     mutable std::atomic<bool> dirty_{false};
 
     std::mutex teardown_mutex_;

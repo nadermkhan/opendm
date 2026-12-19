@@ -29,6 +29,9 @@
 #define IDM_DOWNLOADS_SPEED_LIMITER     1026
 
 #define IDM_VIEW_SIDEBAR                1031
+#define IDM_VIEW_FONT_LARGER            1032
+#define IDM_VIEW_FONT_SMALLER           1033
+#define IDM_VIEW_FONT_RESET             1034
 
 #define IDM_HELP_ABOUT                  1041
 #define IDM_HELP_GITHUB                 1042

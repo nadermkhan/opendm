@@ -156,6 +156,7 @@ LRESULT CALLBACK YtWaitWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 } // namespace
 
 Win32MainWindow::Win32MainWindow(HINSTANCE hInstance) : hInstance_(hInstance) {
+    DpiHelper::set_font_scale_percent(QueueManager::instance().get_ui_font_scale_percent());
     dpi_ = DpiHelper::get_dpi(nullptr);
     sidebar_width_ = DpiHelper::scale(220, dpi_);
     hFont_ = DpiHelper::create_font(9, FW_NORMAL, false, dpi_);
@@ -224,6 +225,18 @@ bool Win32MainWindow::preprocess_message(MSG* msg) {
         bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         if (ctrl && (msg->wParam == 'A' || msg->wParam == 'a')) {
             on_select_all();
+            return true;
+        }
+        if (ctrl && (msg->wParam == VK_OEM_PLUS || msg->wParam == VK_ADD)) {
+            adjust_font_scale(15);
+            return true;
+        }
+        if (ctrl && (msg->wParam == VK_OEM_MINUS || msg->wParam == VK_SUBTRACT)) {
+            adjust_font_scale(-15);
+            return true;
+        }
+        if (ctrl && (msg->wParam == '0' || msg->wParam == VK_NUMPAD0)) {
+            set_font_scale(115);
             return true;
         }
     }
@@ -326,6 +339,10 @@ void Win32MainWindow::setup_menubar() {
     // 4. View Menu
     HMENU hView = CreatePopupMenu();
     AppendMenuW(hView, MF_STRING | MF_CHECKED, IDM_VIEW_SIDEBAR, L"Categories Sidebar");
+    AppendMenuW(hView, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_FONT_LARGER, L"Larger Font\tCtrl++");
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_FONT_SMALLER, L"Smaller Font\tCtrl+-");
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_FONT_RESET, L"Reset Font Size\tCtrl+0");
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hView, L"View");
 
     // 5. Help Menu
@@ -1614,8 +1631,27 @@ void Win32MainWindow::on_scheduler() {
 }
 
 void Win32MainWindow::on_options(int initial_tab) {
+    int before_scale = DpiHelper::get_font_scale_percent();
     Win32OptionsDialog::show(hwnd_, initial_tab);
-    refresh_downloads_list();
+    int after_scale = QueueManager::instance().get_ui_font_scale_percent();
+    if (after_scale != before_scale) {
+        DpiHelper::set_font_scale_percent(after_scale);
+        apply_dpi_scaling(DpiHelper::get_dpi(hwnd_));
+    } else {
+        refresh_downloads_list();
+    }
+}
+
+void Win32MainWindow::adjust_font_scale(int delta_percent) {
+    set_font_scale(QueueManager::instance().get_ui_font_scale_percent() + delta_percent);
+}
+
+void Win32MainWindow::set_font_scale(int percent) {
+    QueueManager::instance().set_ui_font_scale_percent(percent);
+    int applied = QueueManager::instance().get_ui_font_scale_percent();
+    DpiHelper::set_font_scale_percent(applied);
+    QueueManager::instance().save_to_file();
+    apply_dpi_scaling(DpiHelper::get_dpi(hwnd_));
 }
 
 void Win32MainWindow::on_site_grabber() {
@@ -1830,7 +1866,7 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 UINT newDpi = HIWORD(wParam);
                 RECT* prc = reinterpret_cast<RECT*>(lParam);
                 SetWindowPos(hwnd, nullptr, prc->left, prc->top, prc->right - prc->left, prc->bottom - prc->top, SWP_NOZORDER | SWP_NOACTIVATE);
-                self->apply_dpi_scaling(newDpi);
+                self->apply_dpi_scaling(DpiHelper::apply_font_scale_to_dpi(newDpi));
             }
             return 0;
         }
@@ -2043,6 +2079,9 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     }
                     return 0;
                 }
+                case IDM_VIEW_FONT_LARGER: self->adjust_font_scale(15); return 0;
+                case IDM_VIEW_FONT_SMALLER: self->adjust_font_scale(-15); return 0;
+                case IDM_VIEW_FONT_RESET: self->set_font_scale(115); return 0;
                 case IDM_HELP_ABOUT: {
                     Win32AboutDialog::show(hwnd);
                     return 0;

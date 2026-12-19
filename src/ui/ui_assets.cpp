@@ -1,5 +1,7 @@
 #include "ui_assets.hpp"
+#include "css_scaler.hpp"
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <vector>
 #include <unistd.h>
@@ -122,9 +124,16 @@ GtkWidget* UiAssets::create_toolbar_button(
     return btn;
 }
 
-void UiAssets::apply_theme() {
+std::string UiAssets::build_scaled_css(const std::string& base_css, int font_scale_percent) {
+    return ::opendm::build_scaled_css(base_css, font_scale_percent);
+}
+
+void UiAssets::apply_theme(int font_scale_percent) {
+    GdkDisplay* display = gdk_display_get_default();
+    if (!display) return;
+
     std::string css_path = "";
-    
+
     std::vector<fs::path> candidates;
     // 1. Current working directory
     candidates.push_back("src/ui/style.css");
@@ -160,29 +169,39 @@ void UiAssets::apply_theme() {
         }
     }
 
-    GtkCssProvider* provider = gtk_css_provider_new();
+    static const char* fallback_css = R"(
+        window, .idm-main-window { background-color: #242424; color: #eee; }
+        .idm-toolbar-box button, button.idm-toolbar-btn { background: transparent !important; border: none !important; box-shadow: none !important; color: #eee !important; }
+        button.suggested-action { background-color: #3584e4 !important; color: #fff !important; }
+        .idm-sidebar-frame { background-color: #1e1e1e; }
+        .idm-tree-row.selected { background-color: #3584e4; color: #fff; border-radius: 6px; }
+        .idm-table-header { background-color: #2a2a2a; }
+        .idm-col-header-box { padding: 6px 8px; }
+        .idm-col-header { font-size: 0.85rem; font-weight: 600; color: #9a9996; text-transform: uppercase; }
+    )";
+
+    std::string raw_css;
     if (!css_path.empty()) {
-        gtk_css_provider_load_from_path(provider, css_path.c_str());
-    } else {
-        // Fallback embedded minimal styling to ensure zero unstyled states
-        static const char* fallback_css = R"(
-            window, .idm-main-window { background-color: #242424; color: #eee; }
-            .idm-toolbar-box button, button.idm-toolbar-btn { background: transparent !important; border: none !important; box-shadow: none !important; color: #eee !important; }
-            button.suggested-action { background-color: #3584e4 !important; color: #fff !important; }
-            .idm-sidebar-frame { background-color: #1e1e1e; }
-            .idm-tree-row.selected { background-color: #3584e4; color: #fff; border-radius: 6px; }
-            .idm-table-header { background-color: #2a2a2a; }
-            .idm-col-header-box { padding: 6px 8px; }
-            .idm-col-header { font-size: 11px; font-weight: 600; color: #9a9996; text-transform: uppercase; }
-        )";
-        gtk_css_provider_load_from_string(provider, fallback_css);
+        std::ifstream in(css_path, std::ios::binary);
+        if (in.is_open()) {
+            raw_css.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }
+    }
+    if (raw_css.empty()) {
+        raw_css = fallback_css;
     }
 
-    gtk_style_context_add_provider_for_display(
-        gdk_display_get_default(),
-        GTK_STYLE_PROVIDER(provider),
-        GTK_STYLE_PROVIDER_PRIORITY_USER + 20);
-    g_object_unref(provider);
+    const std::string scaled_css = build_scaled_css(raw_css, font_scale_percent);
+
+    static GtkCssProvider* s_provider = nullptr;
+    if (!s_provider) {
+        s_provider = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(
+            display,
+            GTK_STYLE_PROVIDER(s_provider),
+            GTK_STYLE_PROVIDER_PRIORITY_USER + 20);
+    }
+    gtk_css_provider_load_from_string(s_provider, scaled_css.c_str());
 }
 
 } // namespace opendm

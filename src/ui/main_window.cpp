@@ -95,7 +95,7 @@ const char* get_file_icon_name(const std::string& filename) {
 } // namespace
 
 MainWindow::MainWindow(GtkApplication* app) : app_(app) {
-    UiAssets::apply_theme();
+    UiAssets::apply_theme(QueueManager::instance().get_ui_font_scale_percent());
     setup_ui();
     refresh_timer_id_ = g_timeout_add(400, on_tick_refresh, this);
 }
@@ -195,6 +195,18 @@ void MainWindow::setup_ui() {
             self->on_select_all_clicked();
             return GDK_EVENT_STOP;
         }
+        if (ctrl && (keyval == GDK_KEY_plus || keyval == GDK_KEY_equal || keyval == GDK_KEY_KP_Add)) {
+            self->adjust_font_scale(15);
+            return GDK_EVENT_STOP;
+        }
+        if (ctrl && (keyval == GDK_KEY_minus || keyval == GDK_KEY_underscore || keyval == GDK_KEY_KP_Subtract)) {
+            self->adjust_font_scale(-15);
+            return GDK_EVENT_STOP;
+        }
+        if (ctrl && (keyval == GDK_KEY_0 || keyval == GDK_KEY_KP_0)) {
+            self->set_font_scale(115);
+            return GDK_EVENT_STOP;
+        }
         if (keyval == GDK_KEY_Delete) {
             self->on_delete_clicked();
             return GDK_EVENT_STOP;
@@ -249,7 +261,8 @@ void MainWindow::setup_ui() {
 
     // Paned view: Sidebar (Left) + Downloads Table (Right)
     GtkWidget* paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-    gtk_paned_set_position(GTK_PANED(paned), 260);
+    const int sidebar_pos = static_cast<int>(260.0 * QueueManager::instance().get_ui_font_scale_percent() / 100.0);
+    gtk_paned_set_position(GTK_PANED(paned), std::max(260, sidebar_pos));
     gtk_paned_set_resize_start_child(GTK_PANED(paned), FALSE);
     gtk_paned_set_resize_end_child(GTK_PANED(paned), TRUE);
     gtk_widget_set_hexpand(paned, TRUE);
@@ -300,6 +313,9 @@ void MainWindow::setup_menubar(GtkWidget* parent_box) {
     // 4. View Menu
     GMenu* view_menu = g_menu_new();
     g_menu_append(view_menu, "Categories", "win.toggle_sidebar");
+    g_menu_append(view_menu, "Larger Font (Ctrl++)", "win.font_larger");
+    g_menu_append(view_menu, "Smaller Font (Ctrl+-)", "win.font_smaller");
+    g_menu_append(view_menu, "Reset Font Size (Ctrl+0)", "win.font_reset");
     g_menu_append(view_menu, "Preview Remote ZIP...", "win.zip_preview");
     g_menu_append_submenu(menubar_model, "View", G_MENU_MODEL(view_menu));
 
@@ -337,6 +353,9 @@ void MainWindow::setup_menubar(GtkWidget* parent_box) {
     add_win_action("zip_preview", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_zip_preview_clicked(); });
     add_win_action("site_grabber", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_site_grabber_clicked(); });
     add_win_action("toggle_sidebar", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_sidebar_toggle_clicked(); });
+    add_win_action("font_larger", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->adjust_font_scale(15); });
+    add_win_action("font_smaller", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->adjust_font_scale(-15); });
+    add_win_action("font_reset", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->set_font_scale(115); });
     add_win_action("github", +[](GSimpleAction*, GVariant*, gpointer) {
         g_app_info_launch_default_for_uri("https://github.com/nadermkhan/", nullptr, nullptr);
     });
@@ -931,6 +950,18 @@ void MainWindow::on_select_all_clicked() {
     if (visible_session_ids_.empty()) return;
     selection_.select_all(visible_session_ids_);
     sync_selection_visuals();
+}
+
+void MainWindow::adjust_font_scale(int delta_percent) {
+    set_font_scale(QueueManager::instance().get_ui_font_scale_percent() + delta_percent);
+}
+
+void MainWindow::set_font_scale(int percent) {
+    QueueManager::instance().set_ui_font_scale_percent(percent);
+    const int applied = QueueManager::instance().get_ui_font_scale_percent();
+    QueueManager::instance().save_to_file();
+    UiAssets::apply_theme(applied);
+    refresh_downloads_list();
 }
 
 void MainWindow::update_toolbar_sensitivity() {

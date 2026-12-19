@@ -597,6 +597,15 @@ bool QueueManager::is_show_download_start_dialog() const {
     return show_download_start_dialog_.load(std::memory_order_relaxed);
 }
 
+void QueueManager::set_ui_font_scale_percent(int percent) {
+    int clamped = std::clamp(percent, 100, 175);
+    ui_font_scale_percent_.store(clamped, std::memory_order_relaxed);
+}
+
+int QueueManager::get_ui_font_scale_percent() const {
+    return ui_font_scale_percent_.load(std::memory_order_relaxed);
+}
+
 std::string QueueManager::get_category_save_dir(const std::string& category) const {
     const std::string cat = category.empty() ? "General" : category;
     fs::path cfg_path = sys::path_from_utf8(sys::get_appdata_dir_utf8()) / "category_paths.cfg";
@@ -861,7 +870,8 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"global_limit_bytes_per_sec", gl_bps},
             {"default_save_dir", save_dir},
             {"show_completion_dialog", show_completion_dialog_.load(std::memory_order_relaxed)},
-            {"show_download_start_dialog", show_download_start_dialog_.load(std::memory_order_relaxed)}
+            {"show_download_start_dialog", show_download_start_dialog_.load(std::memory_order_relaxed)},
+            {"ui_font_scale_percent", ui_font_scale_percent_.load(std::memory_order_relaxed)}
         }},
         {"queues", std::move(queues_arr)}
     };
@@ -944,6 +954,7 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         std::string sdir = s.value("default_save_dir", std::string{});
         bool show_complete = s.value("show_completion_dialog", true);
         bool show_start = s.value("show_download_start_dialog", true);
+        int font_scale = s.value("ui_font_scale_percent", 115);
 
         if (main_queue_) main_queue_->set_max_concurrent(mconc);
         enable_global_speed_limit(gl_en);
@@ -951,6 +962,7 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         if (!sdir.empty()) set_default_save_dir(sdir);
         set_show_completion_dialog(show_complete);
         set_show_download_start_dialog(show_start);
+        set_ui_font_scale_percent(font_scale);
     }
     default_max_connections_.store(std::clamp<size_t>(dmc, 1, 32), std::memory_order_relaxed);
 

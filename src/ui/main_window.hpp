@@ -62,6 +62,8 @@ private:
     void on_batch_export_clicked();
     void on_properties_clicked();
     void on_select_all_clicked();
+    void adjust_font_scale(int delta_percent);
+    void set_font_scale(int percent);
     void on_delete_confirmed(bool delete_file_on_disk);
     void on_sidebar_toggle_clicked();
     void on_category_selected(const std::string& category);
