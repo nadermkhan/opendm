@@ -362,6 +362,7 @@ async function init() {
   el("chk-enabled").checked = Boolean(s.enabled);
   el("chk-intercept").checked = Boolean(s.interceptDownloads);
   el("chk-capture-media").checked = Boolean(s.captureMedia);
+  el("chk-skip-start-dialog").checked = Boolean(s.skipStartDialog);
 
   if (currentState.hostname) {
     el("site-toggle-label").textContent = `Pause on ${currentState.hostname}`;
@@ -410,6 +411,9 @@ async function init() {
   });
   el("chk-capture-media").addEventListener("change", async (e) => {
     await sendBg({ type: "OPENDM_UPDATE_SETTINGS", patch: { captureMedia: e.target.checked } });
+  });
+  el("chk-skip-start-dialog").addEventListener("change", async (e) => {
+    await sendBg({ type: "OPENDM_UPDATE_SETTINGS", patch: { skipStartDialog: e.target.checked } });
   });
   el("chk-site-pause").addEventListener("change", async () => {
     await sendBg({

@@ -144,6 +144,7 @@ async function setCachedYouTubeInfo(url, videoId, data) {
 async function handleExplicitDownload(opts) {
   const targetUrl = opts?.url || "";
   if (!targetUrl) return { status: "error", message: "Missing URL" };
+  const settings = await getSettings();
   const cookies = await getCookiesHeader(targetUrl);
   const meta = getHeaderMeta(targetUrl) || {};
   const payload = buildInterceptDownload({
@@ -157,7 +158,7 @@ async function handleExplicitDownload(opts) {
     userAgent: opts.userAgent || meta.userAgent || (typeof navigator !== "undefined" ? navigator.userAgent : ""),
     contentType: opts.contentType || meta.contentType || "",
     isUserAction: true,
-    noPrompt: Boolean(opts.noPrompt),
+    noPrompt: Boolean(opts.noPrompt ?? settings.skipStartDialog),
     addOnly: Boolean(opts.addOnly),
     preferSingleVideo: Boolean(opts.preferSingleVideo),
   });

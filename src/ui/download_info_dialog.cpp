@@ -102,22 +102,7 @@ std::string DownloadInfoDialog::get_default_category_dir(const std::string& cate
 }
 
 std::string DownloadInfoDialog::load_category_dir(const std::string& category) {
-    std::string cfg_file = get_config_dir() + "/category_paths.cfg";
-    std::ifstream in(cfg_file);
-    if (in.is_open()) {
-        std::string line;
-        while (std::getline(in, line)) {
-            size_t eq = line.find('=');
-            if (eq != std::string::npos) {
-                std::string k = line.substr(0, eq);
-                std::string v = line.substr(eq + 1);
-                if (k == category && !v.empty()) {
-                    return v;
-                }
-            }
-        }
-    }
-    return get_default_category_dir(category);
+    return QueueManager::instance().get_category_save_dir(category);
 }
 
 void DownloadInfoDialog::save_category_dir(const std::string& category, const std::string& path) {
@@ -188,7 +173,7 @@ void DownloadInfoDialog::setup_ui() {
     if (parent_) {
         gtk_window_set_transient_for(GTK_WINDOW(dialog_), parent_);
     }
-    gtk_window_set_default_size(GTK_WINDOW(dialog_), 580, 270);
+    gtk_window_set_default_size(GTK_WINDOW(dialog_), 580, 300);
     gtk_window_set_resizable(GTK_WINDOW(dialog_), FALSE);
     gtk_widget_add_css_class(dialog_, "idm-download-info-window");
 
@@ -315,6 +300,12 @@ void DownloadInfoDialog::setup_ui() {
     gtk_box_append(GTK_BOX(right_icon_box_), btn_preview_);
 
     gtk_grid_attach(GTK_GRID(content_grid), right_icon_box_, 3, 1, 1, 4);
+
+    chk_dont_show_ = gtk_check_button_new_with_label("Don't show this dialog again");
+    gtk_widget_set_tooltip_text(chk_dont_show_,
+        "Automatically save to category folder and start future downloads without asking");
+    gtk_widget_set_halign(chk_dont_show_, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(main_vbox), chk_dont_show_);
 
     // Bottom Action Buttons
     GtkWidget* action_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
@@ -836,6 +827,12 @@ void DownloadInfoDialog::on_action_clicked(DownloadInfoAction action) {
         // Remember path for category if checkbox is checked
         if (chk_remember_path_ && gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_remember_path_))) {
             save_category_dir(params_.category, params_.destination_dir);
+        }
+
+        // Persist "Don't show this dialog again" preference
+        if (chk_dont_show_ && gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_dont_show_))) {
+            QueueManager::instance().set_show_download_start_dialog(false);
+            QueueManager::instance().save_to_file();
         }
     }
 

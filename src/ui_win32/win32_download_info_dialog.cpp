@@ -82,6 +82,7 @@ struct InfoDialogState {
     HWND hBtnBrowse{nullptr};
     HWND hStaticSize{nullptr};
     HWND hEditDesc{nullptr};
+    HWND hChkDontShow{nullptr};
     HWND hBtnStart{nullptr};
     HWND hBtnLater{nullptr};
     HWND hBtnCancel{nullptr};
@@ -442,6 +443,11 @@ LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     }
                 }
 
+                if (state->hChkDontShow &&
+                    SendMessageW(state->hChkDontShow, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+                    QueueManager::instance().set_show_download_start_dialog(false);
+                    QueueManager::instance().save_to_file();
+                }
                 state->result.info.save_as_path = save_as;
                 state->result.info.destination_dir = sys::path_to_utf8(cp.parent_path());
                 state->result.info.filename = clean_fn;
@@ -538,7 +544,7 @@ DownloadInfoResult Win32DownloadInfoDialog::show(HWND parent, const DownloadProm
     }
 
     int dlg_w = DpiHelper::scale(580, dpi);
-    int dlg_h = DpiHelper::scale(330, dpi);
+    int dlg_h = DpiHelper::scale(360, dpi);
 
     int x = 0, y = 0;
     compute_centered_pos(parent, dlg_w, dlg_h, x, y);
@@ -645,7 +651,15 @@ DownloadInfoResult Win32DownloadInfoDialog::show(HWND parent, const DownloadProm
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hEditDesc, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
-    cur_y += DpiHelper::scale(44, dpi);
+    cur_y += DpiHelper::scale(30, dpi);
+
+    state.hChkDontShow = CreateWindowExW(0, L"BUTTON", L"Don't show this dialog again",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        input_x, cur_y, input_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkDontShow, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+
+    cur_y += DpiHelper::scale(34, dpi);
 
     // Action buttons
     int btn_w = DpiHelper::scale(120, dpi);
@@ -832,7 +846,7 @@ bool Win32DownloadInfoDialog::save_snapshot(HWND parent, const DownloadPromptInf
     }
 
     int dlg_w = DpiHelper::scale(580, dpi);
-    int dlg_h = DpiHelper::scale(330, dpi);
+    int dlg_h = DpiHelper::scale(360, dpi);
     HWND hwnd = CreateWindowExW(
         WS_EX_DLGMODALFRAME,
         className, L"Download File Info",
@@ -928,7 +942,15 @@ bool Win32DownloadInfoDialog::save_snapshot(HWND parent, const DownloadPromptInf
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hEditDesc, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
-    cur_y += DpiHelper::scale(44, dpi);
+    cur_y += DpiHelper::scale(30, dpi);
+
+    state.hChkDontShow = CreateWindowExW(0, L"BUTTON", L"Don't show this dialog again",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        input_x, cur_y, input_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkDontShow, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+
+    cur_y += DpiHelper::scale(34, dpi);
 
     int btn_w = DpiHelper::scale(120, dpi);
     int btn_h = DpiHelper::scale(28, dpi);

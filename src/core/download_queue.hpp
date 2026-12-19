@@ -155,6 +155,20 @@ public:
     void set_show_completion_dialog(bool show);
     bool is_show_completion_dialog() const;
 
+    // Download start confirmation dialog preference (true = prompt, false = auto-start)
+    void set_show_download_start_dialog(bool show);
+    bool is_show_download_start_dialog() const;
+
+    // Category folder lookup and collision-safe auto-destination path resolution
+    std::string get_category_save_dir(const std::string& category) const;
+    std::string resolve_auto_destination_path(const std::string& url,
+                                              const std::string& filename_hint,
+                                              const std::string& category_hint,
+                                              const std::string& explicit_dir = "",
+                                              const std::string& explicit_save_as = "",
+                                              std::string* out_category = nullptr,
+                                              std::string* out_filename = nullptr) const;
+
     // Duplicate & destination path collision helpers
     DuplicateMatch find_duplicate_download(const std::string& url,
                                            const std::string& dest_path,
@@ -199,6 +213,7 @@ private:
     uint64_t global_limit_bytes_per_sec_{0};
     std::atomic<size_t> default_max_connections_{16};
     std::atomic<bool> show_completion_dialog_{true};
+    std::atomic<bool> show_download_start_dialog_{true};
     mutable std::atomic<bool> dirty_{false};
 
     std::mutex teardown_mutex_;

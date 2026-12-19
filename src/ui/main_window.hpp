@@ -40,6 +40,7 @@ private:
     static gboolean on_tick_refresh(gpointer user_data);
     void dispatch_next_prompt();
     void finish_prompt();
+    void enqueue_prompt_session(const DownloadPromptInfo& res, bool start_now, bool open_progress_dialog = true);
     void start_youtube_playlist_flow(const std::string& playlist_url, bool force_add_only = false);
 
     // Actions

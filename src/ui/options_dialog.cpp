@@ -52,6 +52,10 @@ void OptionsDialog::setup_ui(int initial_tab) {
     gtk_widget_set_vexpand(notebook_, TRUE);
     gtk_box_append(GTK_BOX(main_vbox), notebook_);
 
+    // Tab 0: General
+    GtkWidget* tab0 = build_general_tab();
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), tab0, gtk_label_new("General"));
+
     // Tab 1: Save To / Categories
     GtkWidget* tab1 = build_categories_tab();
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), tab1, gtk_label_new("Save To"));
@@ -104,6 +108,28 @@ void OptionsDialog::setup_ui(int initial_tab) {
     });
 
     gtk_window_present(GTK_WINDOW(dialog_));
+}
+
+GtkWidget* OptionsDialog::build_general_tab() {
+    GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_margin_start(vbox, 14);
+    gtk_widget_set_margin_end(vbox, 14);
+    gtk_widget_set_margin_top(vbox, 14);
+    gtk_widget_set_margin_bottom(vbox, 14);
+
+    GtkWidget* lbl_intro = gtk_label_new("Download automation and dialog behavior:");
+    gtk_label_set_xalign(GTK_LABEL(lbl_intro), 0.0f);
+    gtk_box_append(GTK_BOX(vbox), lbl_intro);
+
+    chk_skip_start_dialog_ = gtk_check_button_new_with_label(
+        "Don't show download start dialog (auto-start downloads)");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(chk_skip_start_dialog_),
+        !QueueManager::instance().is_show_download_start_dialog() ? TRUE : FALSE);
+    gtk_widget_set_tooltip_text(chk_skip_start_dialog_,
+        "Automatically save to category folder and start downloading immediately without confirmation");
+    gtk_box_append(GTK_BOX(vbox), chk_skip_start_dialog_);
+
+    return vbox;
 }
 
 GtkWidget* OptionsDialog::build_categories_tab() {
@@ -410,6 +436,12 @@ GtkWidget* OptionsDialog::build_scheduler_tab() {
 }
 
 void OptionsDialog::on_save_clicked() {
+    // 0. Save general automation preference
+    if (chk_skip_start_dialog_) {
+        bool skip_start = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_skip_start_dialog_));
+        QueueManager::instance().set_show_download_start_dialog(!skip_start);
+    }
+
     // 1. Save selected category path
     guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(cat_combo_));
     if (kCategories[sel]) {

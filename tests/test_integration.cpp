@@ -959,6 +959,61 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
+    // 21. Download Start Dialog Preference Persistence & Auto-Destination Resolution
+    std::cout << "[Test 21] Download Start Dialog Preference & Auto-Destination..." << std::endl;
+    {
+        fs::path cfg_dir = fs::temp_directory_path() / "opendm_start_pref_test";
+        std::error_code ec;
+        fs::remove_all(cfg_dir, ec);
+        fs::create_directories(cfg_dir, ec);
+
+        auto& qm = opendm::QueueManager::instance();
+        const std::string prev_storage = qm.get_storage_path();
+        const std::string prev_save_dir = qm.get_default_save_dir();
+        const bool prev_show_start = qm.is_show_download_start_dialog();
+
+        qm.clear_all();
+        const std::string state_file = opendm::sys::path_to_utf8(cfg_dir / "downloads.json");
+        qm.set_storage_path(state_file);
+        qm.set_default_save_dir(opendm::sys::path_to_utf8(cfg_dir / "dl_root"));
+        qm.set_show_download_start_dialog(false);
+        assert(qm.save_to_file(state_file));
+
+        // Reset in-memory flag then reload to verify persistence
+        qm.set_show_download_start_dialog(true);
+        assert(qm.is_show_download_start_dialog() == true);
+        assert(qm.load_from_file(state_file));
+        assert(qm.is_show_download_start_dialog() == false);
+
+        std::string resolved_cat;
+        std::string resolved_fn;
+        const std::string test_dest_dir = opendm::sys::path_to_utf8(cfg_dir / "dl_root" / "Compressed");
+        std::string dest1 = qm.resolve_auto_destination_path(
+            "https://example.com/archive.zip", "", "", test_dest_dir, "", &resolved_cat, &resolved_fn);
+        assert(resolved_cat == "Compressed");
+        assert(resolved_fn == "archive.zip");
+        assert(dest1.find("archive.zip") != std::string::npos);
+        assert(fs::exists(opendm::sys::path_from_utf8(dest1).parent_path(), ec));
+        assert(!qm.get_category_save_dir("Compressed").empty());
+
+        {
+            std::ofstream ofs(opendm::sys::path_from_utf8(dest1), std::ios::binary);
+            ofs << "existing";
+        }
+        std::string dest2 = qm.resolve_auto_destination_path(
+            "https://example.com/archive.zip", "", "", test_dest_dir, "", &resolved_cat, &resolved_fn);
+        assert(dest2 != dest1);
+        assert(dest2.find("archive (2).zip") != std::string::npos);
+
+        // Restore prior QueueManager state
+        qm.clear_all();
+        qm.set_storage_path(prev_storage);
+        qm.set_default_save_dir(prev_save_dir);
+        qm.set_show_download_start_dialog(prev_show_start);
+        fs::remove_all(cfg_dir, ec);
+        std::cout << "  [PASS] Start dialog preference persistence & auto-destination resolution verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }

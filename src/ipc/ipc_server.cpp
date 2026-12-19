@@ -1310,7 +1310,14 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         detected_category = "Music";
     }
 
-    if (gui_mode_ && !info.no_prompt && !info.add_only) {
+    const bool is_direct_stream = !audio_url.empty() ||
+                                  url.find("googlevideo.com/") != std::string::npos ||
+                                  url.find("/videoplayback") != std::string::npos;
+    const bool needs_youtube_picker =
+        !is_direct_stream && (YouTubeEngine::classify_url(url) != YouTubeUrlKind::NOT_YOUTUBE);
+    const bool show_start_dialog = QueueManager::instance().is_show_download_start_dialog();
+
+    if (gui_mode_ && !info.no_prompt && !info.add_only && (show_start_dialog || needs_youtube_picker)) {
         DownloadPromptInfo prompt_info;
         prompt_info.url = url;
         prompt_info.audio_stream_url = audio_url;
@@ -1365,9 +1372,8 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         }).dump(2);
     }
 
-    std::string dest_dir = info.dest_dir.empty() ? get_default_downloads_folder() : info.dest_dir;
-    std::string dest_file = sys::path_to_utf8(sys::path_from_utf8(dest_dir) / sys::path_from_utf8(filename));
-    dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
+    std::string dest_file = QueueManager::instance().resolve_auto_destination_path(
+        url, filename, detected_category, info.dest_dir, "", &detected_category, &filename);
     static std::atomic<uint64_t> counter{1};
     std::string id = "dl_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter.fetch_add(1));
 

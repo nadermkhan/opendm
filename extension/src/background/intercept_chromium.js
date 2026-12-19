@@ -78,6 +78,7 @@ export function initChromiumInterception() {
       statusCode: meta.statusCode || 200,
       isAttachment: Boolean(meta.isAttachment),
       isUserAction: false,
+      noPrompt: Boolean(settings.skipStartDialog),
     });
 
     let accepted = false;

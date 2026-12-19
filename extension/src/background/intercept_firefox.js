@@ -64,6 +64,7 @@ async function dispatchToNativeOrFallback(details, {
     statusCode: details.statusCode || 200,
     isAttachment,
     isUserAction: false,
+    noPrompt: Boolean(settings.skipStartDialog),
   });
 
   let accepted = false;

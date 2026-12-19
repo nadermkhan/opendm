@@ -1289,7 +1289,24 @@ void Win32MainWindow::prompt_download(const DownloadPromptInfo& info) {
             target_info.category = QueueManager::detect_category(target_info.filename);
         }
 
-        auto res = Win32DownloadInfoDialog::show(dialog_owner, target_info);
+        DownloadInfoResult res;
+        bool open_progress_on_start = true;
+        if (target_info.no_prompt || !QueueManager::instance().is_show_download_start_dialog()) {
+            res.info = target_info;
+            res.info.save_as_path = QueueManager::instance().resolve_auto_destination_path(
+                res.info.url,
+                res.info.filename,
+                res.info.category,
+                res.info.destination_dir,
+                res.info.save_as_path,
+                &res.info.category,
+                &res.info.filename);
+            res.info.destination_dir = sys::path_to_utf8(sys::path_from_utf8(res.info.save_as_path).parent_path());
+            res.action = DownloadInfoAction::START_NOW;
+            open_progress_on_start = !target_info.no_prompt;
+        } else {
+            res = Win32DownloadInfoDialog::show(dialog_owner, target_info);
+        }
         if (res.action == DownloadInfoAction::CANCEL) {
             while (!prompt_queue_.empty()) {
                 local_batch.push_back(std::move(prompt_queue_.front()));
@@ -1348,7 +1365,7 @@ void Win32MainWindow::prompt_download(const DownloadPromptInfo& info) {
         bool start = (res.action == DownloadInfoAction::START_NOW);
         QueueManager::instance().get_main_queue().add_session(session, start);
 
-        if (start) {
+        if (start && open_progress_on_start) {
             show_progress_dialog(session);
         }
 

@@ -589,6 +589,87 @@ bool QueueManager::is_show_completion_dialog() const {
     return show_completion_dialog_.load(std::memory_order_relaxed);
 }
 
+void QueueManager::set_show_download_start_dialog(bool show) {
+    show_download_start_dialog_.store(show, std::memory_order_relaxed);
+}
+
+bool QueueManager::is_show_download_start_dialog() const {
+    return show_download_start_dialog_.load(std::memory_order_relaxed);
+}
+
+std::string QueueManager::get_category_save_dir(const std::string& category) const {
+    const std::string cat = category.empty() ? "General" : category;
+    fs::path cfg_path = sys::path_from_utf8(sys::get_appdata_dir_utf8()) / "category_paths.cfg";
+    std::ifstream in(cfg_path, std::ios::binary);
+    if (in.is_open()) {
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            size_t eq = line.find('=');
+            if (eq != std::string::npos) {
+                std::string k = line.substr(0, eq);
+                std::string v = line.substr(eq + 1);
+                if (k == cat && !v.empty()) {
+                    return v;
+                }
+            }
+        }
+    }
+
+    std::string root = get_default_save_dir();
+    if (cat == "General") {
+        return root;
+    }
+    return sys::path_to_utf8(sys::path_from_utf8(root) / sys::path_from_utf8(cat));
+}
+
+std::string QueueManager::resolve_auto_destination_path(const std::string& url,
+                                                        const std::string& filename_hint,
+                                                        const std::string& category_hint,
+                                                        const std::string& explicit_dir,
+                                                        const std::string& explicit_save_as,
+                                                        std::string* out_category,
+                                                        std::string* out_filename) const {
+    std::string fn = filename_hint;
+    if (fn.empty() || fn == "download.bin") {
+        fn = DownloadSession::extract_filename_from_url(url);
+    } else if (fn.find('%') != std::string::npos) {
+        std::string decoded = DownloadSession::sanitize_filename(DownloadSession::url_decode(fn));
+        if (!decoded.empty() && decoded != "download.bin") {
+            fn = decoded;
+        }
+    }
+    fn = DownloadSession::sanitize_filename(fn);
+    if (fn.empty()) fn = "download.bin";
+
+    std::string cat = category_hint;
+    if (cat.empty() || (cat == "General" && detect_category(fn) != "General")) {
+        cat = detect_category(fn);
+    }
+
+    std::string raw_dest;
+    if (!explicit_save_as.empty()) {
+        raw_dest = explicit_save_as;
+    } else {
+        std::string dir = !explicit_dir.empty() ? explicit_dir : get_category_save_dir(cat);
+        raw_dest = sys::path_to_utf8(sys::path_from_utf8(dir) / sys::path_from_utf8(fn));
+    }
+
+    std::string unique_dest = make_unique_destination_path(raw_dest);
+    std::error_code ec;
+    fs::path parent = sys::path_from_utf8(unique_dest).parent_path();
+    if (!parent.empty()) {
+        fs::create_directories(parent, ec);
+    }
+
+    if (out_category) *out_category = cat;
+    if (out_filename) {
+        std::string final_fn = sys::path_to_utf8(sys::path_from_utf8(unique_dest).filename());
+        *out_filename = final_fn.empty() ? fn : final_fn;
+    }
+    return unique_dest;
+}
+
 std::string QueueManager::get_default_storage_path() {
     fs::path dir = sys::path_from_utf8(sys::get_appdata_dir_utf8());
     std::error_code ec;
@@ -779,7 +860,8 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"global_limit_enabled", gl_enabled},
             {"global_limit_bytes_per_sec", gl_bps},
             {"default_save_dir", save_dir},
-            {"show_completion_dialog", show_completion_dialog_.load(std::memory_order_relaxed)}
+            {"show_completion_dialog", show_completion_dialog_.load(std::memory_order_relaxed)},
+            {"show_download_start_dialog", show_download_start_dialog_.load(std::memory_order_relaxed)}
         }},
         {"queues", std::move(queues_arr)}
     };
@@ -861,12 +943,14 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         uint64_t gl_bps = s.value("global_limit_bytes_per_sec", uint64_t{0});
         std::string sdir = s.value("default_save_dir", std::string{});
         bool show_complete = s.value("show_completion_dialog", true);
+        bool show_start = s.value("show_download_start_dialog", true);
 
         if (main_queue_) main_queue_->set_max_concurrent(mconc);
         enable_global_speed_limit(gl_en);
         set_global_speed_limit(gl_bps);
         if (!sdir.empty()) set_default_save_dir(sdir);
         set_show_completion_dialog(show_complete);
+        set_show_download_start_dialog(show_start);
     }
     default_max_connections_.store(std::clamp<size_t>(dmc, 1, 32), std::memory_order_relaxed);
 

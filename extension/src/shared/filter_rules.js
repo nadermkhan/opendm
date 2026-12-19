@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   interceptDownloads: true,
   captureMedia: true,
+  skipStartDialog: false,
   minFileSizeKb: 0,
   customExtensions: [],
   siteDisabledHosts: [],

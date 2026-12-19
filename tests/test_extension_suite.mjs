@@ -302,11 +302,20 @@ test("Popup UI exposes separate Video and Audio Only tabs for YouTube videos", (
   assert(html.includes('id="yt-tabs"'));
   assert(html.includes('id="tab-yt-video"'));
   assert(html.includes('id="tab-yt-audio"'));
+  assert(html.includes('id="chk-skip-start-dialog"'));
   assert(css.includes(".yt-tabs"));
   assert(css.includes(".yt-tab.active"));
   assert(js.includes("sortVideoOptions"));
   assert(js.includes("sortAudioOptions"));
   assert(js.includes('activeYtTab === "audio"'));
+  assert(js.includes("skipStartDialog"));
+  assert.equal(DEFAULT_SETTINGS.skipStartDialog, false);
+
+  const interceptMsg = buildInterceptDownload({
+    url: "https://example.com/file.zip",
+    noPrompt: true,
+  });
+  assert.equal(interceptMsg.no_prompt, true);
 });
 
 test("Background and popup handle native host errors without false connected state", () => {

@@ -59,6 +59,7 @@ private:
     GtkWidget* entry_save_as_{nullptr};
     GtkWidget* btn_browse_{nullptr};
     GtkWidget* chk_remember_path_{nullptr};
+    GtkWidget* chk_dont_show_{nullptr};
     GtkWidget* entry_cat_dir_{nullptr};
     GtkWidget* entry_desc_{nullptr};
     GtkWidget* right_icon_box_{nullptr};

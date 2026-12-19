@@ -1123,6 +1123,42 @@ void MainWindow::start_youtube_playlist_flow(const std::string& playlist_url, bo
         }));
 }
 
+void MainWindow::enqueue_prompt_session(const DownloadPromptInfo& res, bool start_now, bool open_progress_dialog) {
+    std::string resolved_cat = res.category;
+    std::string resolved_fn = res.filename;
+    std::string dest_file = QueueManager::instance().resolve_auto_destination_path(
+        res.url,
+        res.filename.empty() ? "download.bin" : res.filename,
+        res.category,
+        res.destination_dir,
+        res.save_as_path,
+        &resolved_cat,
+        &resolved_fn);
+
+    static uint64_t counter = 1;
+    std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++);
+
+    auto session = std::make_shared<DownloadSession>(id, res.url, dest_file);
+    if (!resolved_cat.empty()) {
+        session->set_category(resolved_cat);
+    }
+    if (!res.audio_stream_url.empty()) {
+        session->set_audio_stream_url(res.audio_stream_url);
+    }
+    SiteLogonManager::instance().apply_to_session(*session, res.url);
+    if (!res.username.empty()) session->set_credentials(res.username, res.password);
+    if (!res.referer.empty()) session->set_header("Referer", res.referer);
+    if (!res.cookies.empty()) session->set_header("Cookie", res.cookies);
+    if (!res.user_agent.empty()) session->set_header("User-Agent", res.user_agent);
+
+    QueueManager::instance().get_main_queue().add_session(session, start_now);
+    refresh_downloads_list();
+
+    if (start_now && open_progress_dialog) {
+        on_row_activated(id);
+    }
+}
+
 void MainWindow::dispatch_next_prompt() {
     if (prompt_in_progress_ || prompt_queue_.empty() || !window_) {
         return;
@@ -1133,7 +1169,6 @@ void MainWindow::dispatch_next_prompt() {
     prompt_queue_.pop_front();
 
     GtkWindow* parent = GTK_WINDOW(window_);
-    gtk_window_present(parent);
 
     std::string yt_url = info.url;
     bool is_direct_stream = info.is_streaming_media ||
@@ -1149,6 +1184,15 @@ void MainWindow::dispatch_next_prompt() {
         yt_url = info.referer;
         yt_kind = YouTubeEngine::classify_url(yt_url);
     }
+
+    if (yt_kind == YouTubeUrlKind::NOT_YOUTUBE &&
+        (info.no_prompt || !QueueManager::instance().is_show_download_start_dialog())) {
+        enqueue_prompt_session(info, true, !info.no_prompt);
+        finish_prompt();
+        return;
+    }
+
+    gtk_window_present(parent);
 
     if (yt_kind == YouTubeUrlKind::UNSUPPORTED_MIX ||
         yt_kind == YouTubeUrlKind::UNSUPPORTED_PRIVATE) {
@@ -1307,61 +1351,23 @@ void MainWindow::dispatch_next_prompt() {
                         YouTubeFormatDialog::show(win_parent, d->yt_info, [win, w_alive](DownloadInfoAction action, const DownloadPromptInfo& prompt) {
                             if (!w_alive->load() || !win->window_) return;
                             if (action != DownloadInfoAction::CANCEL) {
-                                std::string dest_file = prompt.save_as_path;
-                                if (dest_file.empty()) {
-                                    dest_file = (fs::path(prompt.destination_dir) / (prompt.filename.empty() ? "video.mp4" : prompt.filename)).string();
-                                }
-                                dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
-                                std::error_code ec;
-                                fs::create_directories(fs::path(dest_file).parent_path(), ec);
-
-                                static uint64_t counter = 1;
-                                std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++);
-
-                                auto session = std::make_shared<DownloadSession>(id, prompt.url, dest_file);
-                                session->set_category(prompt.category.empty() ? "Video" : prompt.category);
-                                if (!prompt.audio_stream_url.empty()) {
-                                    session->set_audio_stream_url(prompt.audio_stream_url);
-                                }
-                                if (!prompt.user_agent.empty()) {
-                                    session->set_header("User-Agent", prompt.user_agent);
-                                }
-                                session->set_header("Referer", "https://www.youtube.com/");
-
+                                DownloadPromptInfo yt_prompt = prompt;
+                                if (yt_prompt.category.empty()) yt_prompt.category = "Video";
+                                if (yt_prompt.referer.empty()) yt_prompt.referer = "https://www.youtube.com/";
                                 bool start_now = (action == DownloadInfoAction::START_NOW);
-                                QueueManager::instance().get_main_queue().add_session(session, start_now);
-                                win->refresh_downloads_list();
-
-                                if (start_now) {
-                                    win->on_row_activated(id);
-                                }
+                                win->enqueue_prompt_session(yt_prompt, start_now, true);
                             }
                             win->finish_prompt();
                         }, std::move(sw_cb));
+                    } else if (d->original_info.no_prompt || !QueueManager::instance().is_show_download_start_dialog()) {
+                        win->enqueue_prompt_session(d->original_info, true, !d->original_info.no_prompt);
+                        win->finish_prompt();
                     } else {
                         DownloadInfoDialog::show(win_parent, d->original_info, [win, w_alive](DownloadInfoAction action, const DownloadInfoParams& res) {
                             if (!w_alive->load() || !win->window_) return;
                             if (action != DownloadInfoAction::CANCEL) {
-                                std::string dest_file = res.save_as_path;
-                                if (dest_file.empty()) {
-                                    dest_file = (fs::path(res.destination_dir) / (res.filename.empty() ? "download.bin" : res.filename)).string();
-                                }
-                                dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
-                                std::error_code ec;
-                                fs::create_directories(fs::path(dest_file).parent_path(), ec);
-                                static uint64_t counter = 1;
-                                std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++);
-                                auto session = std::make_shared<DownloadSession>(id, res.url, dest_file);
-                                if (!res.audio_stream_url.empty()) session->set_audio_stream_url(res.audio_stream_url);
-                                SiteLogonManager::instance().apply_to_session(*session, res.url);
-                                if (!res.username.empty()) session->set_credentials(res.username, res.password);
-                                if (!res.referer.empty()) session->set_header("Referer", res.referer);
-                                if (!res.cookies.empty()) session->set_header("Cookie", res.cookies);
-                                if (!res.user_agent.empty()) session->set_header("User-Agent", res.user_agent);
                                 bool start_now = (action == DownloadInfoAction::START_NOW);
-                                QueueManager::instance().get_main_queue().add_session(session, start_now);
-                                win->refresh_downloads_list();
-                                if (start_now) win->on_row_activated(id);
+                                win->enqueue_prompt_session(res, start_now, true);
                             }
                             win->finish_prompt();
                         });
@@ -1377,35 +1383,8 @@ void MainWindow::dispatch_next_prompt() {
     DownloadInfoDialog::show(parent, info, [win, w_alive](DownloadInfoAction action, const DownloadPromptInfo& res) {
         if (!w_alive->load() || !win->window_) return;
         if (action != DownloadInfoAction::CANCEL) {
-            std::string dest_file = res.save_as_path;
-            if (dest_file.empty()) {
-                dest_file = (fs::path(res.destination_dir) / (res.filename.empty() ? "download.bin" : res.filename)).string();
-            }
-            dest_file = QueueManager::instance().make_unique_destination_path(dest_file);
-
-            std::error_code ec;
-            fs::create_directories(fs::path(dest_file).parent_path(), ec);
-
-            static uint64_t counter = 1;
-            std::string id = "task_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(counter++);
-
-            auto session = std::make_shared<DownloadSession>(id, res.url, dest_file);
-            if (!res.audio_stream_url.empty()) {
-                session->set_audio_stream_url(res.audio_stream_url);
-            }
-            SiteLogonManager::instance().apply_to_session(*session, res.url);
-            if (!res.username.empty()) session->set_credentials(res.username, res.password);
-            if (!res.referer.empty()) session->set_header("Referer", res.referer);
-            if (!res.cookies.empty()) session->set_header("Cookie", res.cookies);
-            if (!res.user_agent.empty()) session->set_header("User-Agent", res.user_agent);
-
             bool start_now = (action == DownloadInfoAction::START_NOW);
-            QueueManager::instance().get_main_queue().add_session(session, start_now);
-            win->refresh_downloads_list();
-
-            if (start_now) {
-                win->on_row_activated(id);
-            }
+            win->enqueue_prompt_session(res, start_now, true);
         }
         win->finish_prompt();
     });
@@ -1647,7 +1626,7 @@ void MainWindow::on_stop_queue_clicked() {
 }
 
 void MainWindow::on_scheduler_clicked() {
-    on_options_clicked(3);
+    on_options_clicked(4);
 }
 
 void MainWindow::on_options_clicked(int initial_tab) {

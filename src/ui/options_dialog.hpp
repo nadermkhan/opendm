@@ -16,6 +16,7 @@ private:
     ~OptionsDialog();
 
     void setup_ui(int initial_tab);
+    GtkWidget* build_general_tab();
     GtkWidget* build_categories_tab();
     GtkWidget* build_connection_tab();
     GtkWidget* build_site_logins_tab();
@@ -28,6 +29,9 @@ private:
     GtkWindow* parent_{nullptr};
     GtkWidget* dialog_{nullptr};
     GtkWidget* notebook_{nullptr};
+
+    // General widgets
+    GtkWidget* chk_skip_start_dialog_{nullptr};
 
     // Category widgets
     GtkWidget* cat_combo_{nullptr};
