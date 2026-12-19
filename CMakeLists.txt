@@ -130,6 +130,7 @@ else()
         src/ui/youtube_format_dialog.cpp
         src/ui/youtube_playlist_dialog.cpp
         src/ui/grabber_dialog.cpp
+        src/ui/linux_tray_icon.cpp
         src/ui/main_window.cpp
         src/main.cpp
     )

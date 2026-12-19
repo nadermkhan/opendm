@@ -1115,6 +1115,36 @@ int main(int argc, char* argv[]) {
         std::cout << "  [PASS] UI font scale persistence, clamping & CSS scaling verified." << std::endl;
     }
 
+    // 24. Minimize-to-Tray Preference Persistence
+    std::cout << "[Test 24] Minimize-to-Tray Preference Persistence..." << std::endl;
+    {
+        fs::path cfg_dir = fs::temp_directory_path() / "opendm_tray_pref_test";
+        std::error_code ec;
+        fs::remove_all(cfg_dir, ec);
+        fs::create_directories(cfg_dir, ec);
+
+        auto& qm = opendm::QueueManager::instance();
+        const std::string prev_storage = qm.get_storage_path();
+        const bool prev_min_tray = qm.is_minimize_to_tray();
+
+        assert(prev_min_tray == true);
+        const std::string state_file = opendm::sys::path_to_utf8(cfg_dir / "downloads.json");
+        qm.clear_all();
+        qm.set_storage_path(state_file);
+        qm.set_minimize_to_tray(false);
+        assert(qm.save_to_file(state_file));
+
+        qm.set_minimize_to_tray(true);
+        assert(qm.load_from_file(state_file));
+        assert(qm.is_minimize_to_tray() == false);
+
+        qm.clear_all();
+        qm.set_storage_path(prev_storage);
+        qm.set_minimize_to_tray(prev_min_tray);
+        fs::remove_all(cfg_dir, ec);
+        std::cout << "  [PASS] Minimize-to-tray preference persistence verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }

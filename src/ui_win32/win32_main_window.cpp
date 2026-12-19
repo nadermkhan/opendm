@@ -54,8 +54,14 @@ std::string get_url_domain(const std::string& url) {
 
 constexpr UINT WM_APP_PROMPT_DOWNLOAD    = WM_APP + 41;
 constexpr UINT WM_APP_PRESENT_MAIN       = WM_APP + 42;
+constexpr UINT WM_APP_TRAYICON           = WM_APP + 43;
 constexpr UINT WM_APP_PROGRESS_COMPLETED = WM_APP + 201;
 constexpr UINT WM_APP_YT_EXTRACT_DONE    = WM_APP + 203;
+
+constexpr UINT ID_TRAY_OPEN              = 2001;
+constexpr UINT ID_TRAY_ADD_URL           = 2002;
+constexpr UINT ID_TRAY_PAUSE_ALL         = 2003;
+constexpr UINT ID_TRAY_EXIT              = 2004;
 
 inline std::wstring utf8_to_wide(const std::string& s) {
     return sys::utf8_to_wide(s);
@@ -165,6 +171,7 @@ Win32MainWindow::Win32MainWindow(HINSTANCE hInstance) : hInstance_(hInstance) {
 }
 
 Win32MainWindow::~Win32MainWindow() {
+    destroy_tray_icon();
     if (complete_dialog_) {
         complete_dialog_->close();
         complete_dialog_.reset();
@@ -209,6 +216,47 @@ void Win32MainWindow::restore_and_present() {
 void Win32MainWindow::post_present() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
     PostMessageW(hwnd_, WM_APP_PRESENT_MAIN, 0, 0);
+}
+
+void Win32MainWindow::request_exit() {
+    force_quit_ = true;
+    if (hwnd_ && IsWindow(hwnd_)) {
+        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    }
+}
+
+void Win32MainWindow::create_tray_icon() {
+    if (tray_icon_added_ || !hwnd_ || !IsWindow(hwnd_)) return;
+    HINSTANCE inst = hInstance_ ? hInstance_ : GetModuleHandleW(nullptr);
+    HICON hIcon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                    GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+    if (!hIcon) {
+        hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+    }
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(NOTIFYICONDATAW);
+    nid.hWnd = hwnd_;
+    nid.uID = 1;
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid.uCallbackMessage = WM_APP_TRAYICON;
+    nid.hIcon = hIcon;
+    wcsncpy(nid.szTip, L"OpenDM - High-Speed Download Accelerator", 127);
+    if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+        tray_icon_added_ = true;
+    }
+    if (hIcon) {
+        DestroyIcon(hIcon);
+    }
+}
+
+void Win32MainWindow::destroy_tray_icon() {
+    if (!tray_icon_added_ || !hwnd_) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(NOTIFYICONDATAW);
+    nid.hWnd = hwnd_;
+    nid.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    tray_icon_added_ = false;
 }
 
 bool Win32MainWindow::preprocess_message(MSG* msg) {
@@ -288,6 +336,7 @@ void Win32MainWindow::setup_ui() {
 
     update_layout();
     refresh_downloads_list();
+    create_tray_icon();
 
     timer_id_ = SetTimer(hwnd_, 10, 400, nullptr);
 }
@@ -1886,6 +1935,27 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             if (self) self->restore_and_present();
             return 0;
         }
+        case WM_APP_TRAYICON: {
+            if (!self) break;
+            if (lParam == WM_LBUTTONDBLCLK || lParam == WM_LBUTTONUP) {
+                self->restore_and_present();
+            } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
+                POINT pt;
+                GetCursorPos(&pt);
+                SetForegroundWindow(hwnd);
+                HMENU hTrayMenu = CreatePopupMenu();
+                AppendMenuW(hTrayMenu, MF_STRING, ID_TRAY_OPEN, L"Open OpenDM");
+                AppendMenuW(hTrayMenu, MF_STRING, ID_TRAY_ADD_URL, L"Add Download...");
+                AppendMenuW(hTrayMenu, MF_STRING, ID_TRAY_PAUSE_ALL, L"Pause All");
+                AppendMenuW(hTrayMenu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(hTrayMenu, MF_STRING, ID_TRAY_EXIT, L"Exit OpenDM");
+                SetMenuDefaultItem(hTrayMenu, ID_TRAY_OPEN, FALSE);
+                TrackPopupMenu(hTrayMenu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+                DestroyMenu(hTrayMenu);
+                PostMessageW(hwnd, WM_NULL, 0, 0);
+            }
+            return 0;
+        }
         case WM_APP_PROGRESS_COMPLETED: {
             std::unique_ptr<std::string> sid(reinterpret_cast<std::string*>(lParam));
             if (self && sid) {
@@ -2090,8 +2160,23 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     ShellExecuteW(hwnd, L"open", L"https://github.com/nadermkhan/", nullptr, nullptr, SW_SHOWNORMAL);
                     return 0;
                 }
-                case IDM_TASKS_EXIT: {
+                case IDM_TASKS_EXIT:
+                case ID_TRAY_EXIT: {
+                    self->force_quit_ = true;
                     DestroyWindow(hwnd);
+                    return 0;
+                }
+                case ID_TRAY_OPEN: {
+                    self->restore_and_present();
+                    return 0;
+                }
+                case ID_TRAY_ADD_URL: {
+                    self->restore_and_present();
+                    self->on_add_url();
+                    return 0;
+                }
+                case ID_TRAY_PAUSE_ALL: {
+                    self->on_stop_all();
                     return 0;
                 }
                 default:
@@ -2146,8 +2231,18 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             if (self) self->dragging_splitter_ = false;
             return 0;
         }
+        case WM_CLOSE: {
+            if (self && !self->force_quit_ && !self->closing_ &&
+                QueueManager::instance().is_minimize_to_tray()) {
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
+            DestroyWindow(hwnd);
+            return 0;
+        }
         case WM_DESTROY: {
             if (self) {
+                self->destroy_tray_icon();
                 self->closing_ = true;
                 if (self->complete_dialog_) {
                     self->complete_dialog_->close();

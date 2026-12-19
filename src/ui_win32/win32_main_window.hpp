@@ -25,6 +25,7 @@ public:
 
     void present();
     void restore_and_present();
+    void request_exit();
     HWND get_hwnd() const { return hwnd_; }
 
     void add_download_url(const std::string& url, const std::string& path = "",
@@ -82,6 +83,8 @@ private:
     void refresh_downloads_list();
     void update_toolbar_sensitivity();
     void sync_model_from_listview();
+    void create_tray_icon();
+    void destroy_tray_icon();
     void apply_dpi_scaling(UINT new_dpi);
     void notify_session_completed(const std::shared_ptr<DownloadSession>& session);
     bool extract_youtube_with_progress(const std::string& url, struct YouTubeVideoInfo& out_info, std::string& out_err);
@@ -121,6 +124,8 @@ private:
     bool refreshing_list_{false};
     bool prompt_in_progress_{false};
     bool closing_{false};
+    bool force_quit_{false};
+    bool tray_icon_added_{false};
     std::deque<DownloadPromptInfo> prompt_queue_;
     std::unique_ptr<Win32DownloadCompleteDialog> complete_dialog_;
     std::unordered_map<std::string, uint64_t> notified_completion_serials_;

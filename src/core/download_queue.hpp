@@ -163,6 +163,10 @@ public:
     void set_ui_font_scale_percent(int percent);
     int get_ui_font_scale_percent() const;
 
+    // System tray behavior (true = minimize/hide to tray instead of closing app)
+    void set_minimize_to_tray(bool enable);
+    bool is_minimize_to_tray() const;
+
     // Category folder lookup and collision-safe auto-destination path resolution
     std::string get_category_save_dir(const std::string& category) const;
     std::string resolve_auto_destination_path(const std::string& url,
@@ -219,6 +223,7 @@ private:
     std::atomic<bool> show_completion_dialog_{true};
     std::atomic<bool> show_download_start_dialog_{true};
     std::atomic<int> ui_font_scale_percent_{115};
+    std::atomic<bool> minimize_to_tray_{true};
     mutable std::atomic<bool> dirty_{false};
 
     std::mutex teardown_mutex_;

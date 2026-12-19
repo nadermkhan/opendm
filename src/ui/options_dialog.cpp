@@ -153,6 +153,14 @@ GtkWidget* OptionsDialog::build_general_tab() {
         "Automatically save to category folder and start downloading immediately without confirmation");
     gtk_box_append(GTK_BOX(vbox), chk_skip_start_dialog_);
 
+    chk_minimize_to_tray_ = gtk_check_button_new_with_label(
+        "Minimize to system tray instead of closing window");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(chk_minimize_to_tray_),
+        QueueManager::instance().is_minimize_to_tray() ? TRUE : FALSE);
+    gtk_widget_set_tooltip_text(chk_minimize_to_tray_,
+        "Keep OpenDM running in the background when clicking the close button (use Tasks -> Exit to quit)");
+    gtk_box_append(GTK_BOX(vbox), chk_minimize_to_tray_);
+
     GtkWidget* lbl_display = gtk_label_new("Accessibility and text readability:");
     gtk_label_set_xalign(GTK_LABEL(lbl_display), 0.0f);
     gtk_widget_set_margin_top(lbl_display, 8);
@@ -481,6 +489,10 @@ void OptionsDialog::on_save_clicked() {
     if (chk_skip_start_dialog_) {
         bool skip_start = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_skip_start_dialog_));
         QueueManager::instance().set_show_download_start_dialog(!skip_start);
+    }
+    if (chk_minimize_to_tray_) {
+        bool min_tray = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_minimize_to_tray_));
+        QueueManager::instance().set_minimize_to_tray(min_tray);
     }
     if (combo_font_scale_) {
         guint f_idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(combo_font_scale_));

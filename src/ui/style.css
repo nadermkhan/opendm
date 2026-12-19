@@ -203,8 +203,8 @@ window.idm-main-window button.idm-tree-arrow-btn:hover {
 .idm-table-header {
     background-color: #2a2a2a;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    min-height: 2rem;
-    padding: 0.3rem 0.8rem;
+    min-height: 2.1rem;
+    padding: 0.3rem 0.6rem;
 }
 
 .idm-col-header {
@@ -217,7 +217,7 @@ window.idm-main-window button.idm-tree-arrow-btn:hover {
 
 .idm-download-row {
     min-height: 2.5rem;
-    padding: 0.25rem 0.8rem;
+    padding: 0.3rem 0.6rem;
     border-bottom: 1px solid rgba(255, 255, 255, 0.04);
     background-color: transparent;
     transition: background-color 100ms ease;
@@ -264,7 +264,8 @@ window.idm-main-window button.idm-tree-arrow-btn:hover {
 /* Status Badges */
 .idm-badge {
     border-radius: 1rem;
-    padding: 0.15rem 0.55rem;
+    padding: 0.14rem 0.55rem;
+    min-height: 0;
     font-size: 0.8rem;
     font-weight: 600;
 }

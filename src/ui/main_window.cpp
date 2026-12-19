@@ -92,6 +92,15 @@ const char* get_file_icon_name(const std::string& filename) {
     return "document-save-symbolic";
 }
 
+// Fixed base column widths at 100% font scale: Size, Status, Time Left, Speed, Date Added, Domain
+constexpr int kBaseColWidths[6] = {96, 104, 88, 88, 156, 128};
+
+int scaled_col_width(size_t col_idx) {
+    if (col_idx >= 6) return 100;
+    const int pct = QueueManager::instance().get_ui_font_scale_percent();
+    return static_cast<int>(kBaseColWidths[col_idx] * (static_cast<double>(pct) / 100.0));
+}
+
 } // namespace
 
 MainWindow::MainWindow(GtkApplication* app) : app_(app) {
@@ -101,6 +110,14 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
 }
 
 MainWindow::~MainWindow() {
+    if (tray_icon_) {
+        tray_icon_->stop();
+        tray_icon_.reset();
+    }
+    if (app_held_ && app_) {
+        g_application_release(G_APPLICATION(app_));
+        app_held_ = false;
+    }
     if (refresh_timer_id_ > 0) {
         g_source_remove(refresh_timer_id_);
         refresh_timer_id_ = 0;
@@ -112,7 +129,41 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::present() {
+    if (!g_main_context_is_owner(nullptr)) {
+        struct PresentCtx {
+            MainWindow* win;
+            std::shared_ptr<std::atomic<bool>> alive;
+        };
+        auto* ctx = new PresentCtx{this, alive_};
+        g_idle_add(+[](gpointer p) -> gboolean {
+            std::unique_ptr<PresentCtx> c(static_cast<PresentCtx*>(p));
+            if (c->alive && c->alive->load() && c->win) {
+                c->win->present();
+            }
+            return G_SOURCE_REMOVE;
+        }, ctx);
+        return;
+    }
+    if (!window_) return;
+    gtk_widget_set_visible(window_, TRUE);
+    gtk_window_unminimize(GTK_WINDOW(window_));
     gtk_window_present(GTK_WINDOW(window_));
+}
+
+void MainWindow::request_quit() {
+    force_quit_ = true;
+    if (tray_icon_) {
+        tray_icon_->stop();
+    }
+    if (app_held_ && app_) {
+        g_application_release(G_APPLICATION(app_));
+        app_held_ = false;
+    }
+    if (app_) {
+        g_application_quit(G_APPLICATION(app_));
+    } else if (window_) {
+        gtk_window_destroy(GTK_WINDOW(window_));
+    }
 }
 
 bool MainWindow::save_snapshot(const std::string& filename) {
@@ -172,15 +223,66 @@ void MainWindow::setup_ui() {
     gtk_window_set_default_size(GTK_WINDOW(window_), 1260, 660);
     gtk_widget_add_css_class(window_, "idm-main-window");
 
+    g_signal_connect(window_, "close-request", G_CALLBACK(+[](GtkWindow* win, gpointer d) -> gboolean {
+        auto* self = static_cast<MainWindow*>(d);
+        if (self && !self->force_quit_ && QueueManager::instance().is_minimize_to_tray()) {
+            if (!self->app_held_ && self->app_) {
+                g_application_hold(G_APPLICATION(self->app_));
+                self->app_held_ = true;
+            }
+            gtk_widget_set_visible(GTK_WIDGET(win), FALSE);
+            if (!self->tray_notice_sent_ && self->app_ &&
+                (!self->tray_icon_ || !self->tray_icon_->has_tray_host())) {
+                self->tray_notice_sent_ = true;
+                GNotification* notif = g_notification_new("OpenDM is running in the background");
+                g_notification_set_body(notif,
+                    "Downloads continue running. Reopen OpenDM from your app launcher or browser extension.");
+                g_application_send_notification(G_APPLICATION(self->app_), "opendm-tray", notif);
+                g_object_unref(notif);
+            }
+            return TRUE;
+        }
+        if (self) {
+            if (self->tray_icon_) self->tray_icon_->stop();
+            if (self->app_held_ && self->app_) {
+                g_application_release(G_APPLICATION(self->app_));
+                self->app_held_ = false;
+            }
+        }
+        return FALSE;
+    }), this);
+
     g_signal_connect(window_, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         auto* self = static_cast<MainWindow*>(d);
         if (self->alive_) self->alive_->store(false);
         self->window_ = nullptr;
+        if (self->tray_icon_) {
+            self->tray_icon_->stop();
+        }
         if (self->refresh_timer_id_ > 0) {
             g_source_remove(self->refresh_timer_id_);
             self->refresh_timer_id_ = 0;
         }
     }), this);
+
+    TrayCallbacks tcb;
+    tcb.on_open = [this]() {
+        if (alive_ && alive_->load()) present();
+    };
+    tcb.on_add_url = [this]() {
+        if (alive_ && alive_->load()) {
+            present();
+            on_add_url_clicked();
+        }
+    };
+    tcb.on_pause_all = [this]() {
+        if (alive_ && alive_->load()) on_stop_all_clicked();
+    };
+    tcb.on_exit = [this]() {
+        if (alive_ && alive_->load()) request_quit();
+    };
+    tray_icon_ = std::make_unique<LinuxTrayIcon>(std::move(tcb));
+    tray_icon_->start();
 
     GtkEventController* key_ctrl = gtk_event_controller_key_new();
     g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, gpointer user_data) -> gboolean {
@@ -189,6 +291,10 @@ void MainWindow::setup_ui() {
 
         if (ctrl && (keyval == GDK_KEY_n || keyval == GDK_KEY_N)) {
             self->on_add_url_clicked();
+            return GDK_EVENT_STOP;
+        }
+        if (ctrl && (keyval == GDK_KEY_q || keyval == GDK_KEY_Q)) {
+            self->request_quit();
             return GDK_EVENT_STOP;
         }
         if (ctrl && (keyval == GDK_KEY_a || keyval == GDK_KEY_A)) {
@@ -261,8 +367,8 @@ void MainWindow::setup_ui() {
 
     // Paned view: Sidebar (Left) + Downloads Table (Right)
     GtkWidget* paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-    const int sidebar_pos = static_cast<int>(260.0 * QueueManager::instance().get_ui_font_scale_percent() / 100.0);
-    gtk_paned_set_position(GTK_PANED(paned), std::max(260, sidebar_pos));
+    const int sidebar_pos = static_cast<int>(215.0 * QueueManager::instance().get_ui_font_scale_percent() / 100.0);
+    gtk_paned_set_position(GTK_PANED(paned), std::clamp(sidebar_pos, 240, 280));
     gtk_paned_set_resize_start_child(GTK_PANED(paned), FALSE);
     gtk_paned_set_resize_end_child(GTK_PANED(paned), TRUE);
     gtk_widget_set_hexpand(paned, TRUE);
@@ -287,7 +393,7 @@ void MainWindow::setup_menubar(GtkWidget* parent_box) {
     g_menu_append(tasks_menu, "Run site grabber...", "win.site_grabber");
     g_menu_append(tasks_menu, "Preview remote ZIP archive...", "win.zip_preview");
     g_menu_append(tasks_menu, "Options...", "win.options");
-    g_menu_append(tasks_menu, "Exit", "app.quit");
+    g_menu_append(tasks_menu, "Exit (Ctrl+Q)", "app.quit");
     g_menu_append_submenu(menubar_model, "Tasks", G_MENU_MODEL(tasks_menu));
 
     // 2. File Menu
@@ -443,7 +549,7 @@ void MainWindow::setup_toolbar(GtkWidget* parent_box) {
 void MainWindow::setup_sidebar(GtkWidget* paned) {
     sidebar_vbox_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(sidebar_vbox_, "idm-sidebar-frame");
-    gtk_widget_set_size_request(sidebar_vbox_, 250, -1);
+    gtk_widget_set_size_request(sidebar_vbox_, 240, -1);
 
     // Header label + Close '×' button
     GtkWidget* header_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -580,8 +686,19 @@ void MainWindow::setup_downloads_view(GtkWidget* paned) {
     gtk_widget_add_css_class(right_frame, "idm-table-frame");
     gtk_widget_set_hexpand(right_frame, TRUE);
 
-    // Header row matching authentic IDM columns
-    GtkWidget* header_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    // Header row matching authentic IDM columns, sharing horizontal scroll with rows
+    GtkWidget* hscroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(hscroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+    gtk_widget_set_hexpand(hscroll, TRUE);
+    gtk_widget_set_vexpand(hscroll, TRUE);
+    gtk_box_append(GTK_BOX(right_frame), hscroll);
+
+    GtkWidget* table_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(table_vbox, TRUE);
+    gtk_widget_set_vexpand(table_vbox, TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(hscroll), table_vbox);
+
+    GtkWidget* header_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_add_css_class(header_box, "idm-table-header");
     gtk_widget_set_hexpand(header_box, TRUE);
 
@@ -589,6 +706,7 @@ void MainWindow::setup_downloads_view(GtkWidget* paned) {
 
     // Col 0: File Name (Header box with indent matching row icon)
     GtkWidget* col0_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_hexpand(col0_hdr, TRUE);
     GtkWidget* hdr_spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_size_request(hdr_spacer, 20, -1);
     gtk_box_append(GTK_BOX(col0_hdr), hdr_spacer);
@@ -596,39 +714,38 @@ void MainWindow::setup_downloads_view(GtkWidget* paned) {
     GtkWidget* hdr_name = gtk_label_new("File Name");
     gtk_widget_add_css_class(hdr_name, "idm-col-header");
     gtk_label_set_xalign(GTK_LABEL(hdr_name), 0.0f);
-    gtk_label_set_width_chars(GTK_LABEL(hdr_name), 20);
+    gtk_label_set_width_chars(GTK_LABEL(hdr_name), 12);
+    gtk_label_set_ellipsize(GTK_LABEL(hdr_name), PANGO_ELLIPSIZE_END);
     gtk_widget_set_hexpand(hdr_name, TRUE);
     gtk_box_append(GTK_BOX(col0_hdr), hdr_name);
-
-    gtk_widget_set_hexpand(col0_hdr, TRUE);
     gtk_box_append(GTK_BOX(header_box), col0_hdr);
 
-    auto add_hdr_col = [&](const char* title, int width_chars) {
+    auto add_hdr_col = [&](const char* title, size_t col_idx) {
         GtkWidget* lbl = gtk_label_new(title);
         gtk_widget_add_css_class(lbl, "idm-col-header");
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-        if (width_chars > 0) {
-            gtk_label_set_width_chars(GTK_LABEL(lbl), width_chars);
-        }
+        gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+        gtk_widget_set_hexpand(lbl, FALSE);
+        gtk_widget_set_size_request(lbl, scaled_col_width(col_idx), -1);
         gtk_box_append(GTK_BOX(header_box), lbl);
         header_col_widgets_.push_back(lbl);
     };
 
-    add_hdr_col("Size", 8);        // Index 0 in header_col_widgets_
-    add_hdr_col("Status", 9);      // Index 1
-    add_hdr_col("Time Left", 9);   // Index 2
-    add_hdr_col("Speed", 9);       // Index 3
-    add_hdr_col("Date Added", 9);  // Index 4
-    add_hdr_col("Domain", 11);     // Index 5
+    add_hdr_col("Size", 0);
+    add_hdr_col("Status", 1);
+    add_hdr_col("Time Left", 2);
+    add_hdr_col("Speed", 3);
+    add_hdr_col("Date Added", 4);
+    add_hdr_col("Domain", 5);
 
-    gtk_box_append(GTK_BOX(right_frame), header_box);
+    gtk_box_append(GTK_BOX(table_vbox), header_box);
 
-    // Scrollable downloads list
+    // Vertically scrollable downloads list (pinned to outer horizontal scroll)
     GtkWidget* scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_widget_set_hexpand(scroll, TRUE);
     gtk_widget_set_vexpand(scroll, TRUE);
-    gtk_box_append(GTK_BOX(right_frame), scroll);
+    gtk_box_append(GTK_BOX(table_vbox), scroll);
 
     downloads_container_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_hexpand(downloads_container_, TRUE);
@@ -638,7 +755,7 @@ void MainWindow::setup_downloads_view(GtkWidget* paned) {
 }
 
 void MainWindow::setup_statusbar(GtkWidget* parent_box) {
-    GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_widget_add_css_class(bar, "idm-statusbar");
     gtk_box_append(GTK_BOX(parent_box), bar);
 
@@ -699,16 +816,8 @@ void MainWindow::refresh_downloads_list() {
         child = next;
     }
 
-    // Recreate column size groups for synchronized column widths
-    for (auto* sg : col_size_groups_) {
-        if (sg) g_object_unref(sg);
-    }
-    col_size_groups_.clear();
-    for (size_t i = 0; i < header_col_widgets_.size(); ++i) {
-        GtkSizeGroup* sg = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
-        gtk_size_group_add_widget(sg, header_col_widgets_[i]);
-        col_size_groups_.push_back(sg);
-    }
+    // Sync header widths with current font scale
+    update_column_header_widths();
 
     uint64_t total_system_speed = 0;
     size_t active_count = 0;
@@ -746,7 +855,7 @@ void MainWindow::refresh_downloads_list() {
         rendered_count++;
 
         // Create row box matching columns
-        GtkWidget* row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        GtkWidget* row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_widget_add_css_class(row_box, "idm-download-row");
         gtk_widget_set_hexpand(row_box, TRUE);
         g_object_set_data_full(G_OBJECT(row_box), "session_id", g_strdup(s->get_id().c_str()), g_free);
@@ -759,37 +868,57 @@ void MainWindow::refresh_downloads_list() {
         GtkWidget* col0 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_widget_add_css_class(col0, "idm-download-cell");
         gtk_widget_set_hexpand(col0, TRUE);
+        gtk_widget_set_valign(col0, GTK_ALIGN_CENTER);
         GtkWidget* f_icon = UiAssets::create_image(get_file_icon_name(s->get_filename()), 20, 20, "document-save-symbolic");
+        gtk_widget_set_valign(f_icon, GTK_ALIGN_CENTER);
         GtkWidget* lbl_name = gtk_label_new(s->get_filename().c_str());
         gtk_label_set_xalign(GTK_LABEL(lbl_name), 0.0f);
-        gtk_label_set_width_chars(GTK_LABEL(lbl_name), 20);
+        gtk_label_set_width_chars(GTK_LABEL(lbl_name), 12);
         gtk_label_set_ellipsize(GTK_LABEL(lbl_name), PANGO_ELLIPSIZE_END);
+        gtk_widget_set_hexpand(lbl_name, TRUE);
+        gtk_widget_set_valign(lbl_name, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(lbl_name, s->get_filename().c_str());
         gtk_box_append(GTK_BOX(col0), f_icon);
         gtk_box_append(GTK_BOX(col0), lbl_name);
         gtk_box_append(GTK_BOX(row_box), col0);
 
-        auto add_col_cell = [&](size_t col_idx, const std::string& txt, int width_chars, const char* badge_class = nullptr) {
+        auto add_col_cell = [&](size_t col_idx, const std::string& txt,
+                                const char* badge_class = nullptr, const char* tooltip = nullptr) {
+            const int col_px = scaled_col_width(col_idx);
             GtkWidget* lbl = gtk_label_new(txt.c_str());
             gtk_widget_add_css_class(lbl, "idm-download-cell");
+            gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+            gtk_widget_set_valign(lbl, GTK_ALIGN_CENTER);
+            if (tooltip && *tooltip) {
+                gtk_widget_set_tooltip_text(lbl, tooltip);
+            }
+
             if (badge_class) {
                 gtk_widget_add_css_class(lbl, "idm-badge");
                 gtk_widget_add_css_class(lbl, badge_class);
+                gtk_label_set_xalign(GTK_LABEL(lbl), 0.5f);
+                gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+                gtk_widget_set_hexpand(lbl, FALSE);
+
+                GtkWidget* badge_wrap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+                gtk_widget_set_hexpand(badge_wrap, FALSE);
+                gtk_widget_set_valign(badge_wrap, GTK_ALIGN_CENTER);
+                gtk_widget_set_size_request(badge_wrap, col_px, -1);
+                gtk_box_append(GTK_BOX(badge_wrap), lbl);
+                gtk_box_append(GTK_BOX(row_box), badge_wrap);
+                return;
             }
+
             gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-            gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
-            if (width_chars > 0) {
-                gtk_label_set_width_chars(GTK_LABEL(lbl), width_chars);
-            }
-            if (col_idx < col_size_groups_.size() && col_size_groups_[col_idx]) {
-                gtk_size_group_add_widget(col_size_groups_[col_idx], lbl);
-            }
+            gtk_widget_set_hexpand(lbl, FALSE);
+            gtk_widget_set_size_request(lbl, col_px, -1);
             gtk_box_append(GTK_BOX(row_box), lbl);
         };
 
         // Col 1: Size
-        add_col_cell(0, format_bytes(prog.total_size), 8);
+        add_col_cell(0, format_bytes(prog.total_size));
 
-        // Col 2: Status with modern badge
+        // Col 2: Status with compact centered pill badge
         std::string status_str = "Queued";
         const char* badge_class = "idm-badge-queued";
         if (prog.status == SessionStatus::COMPLETED) {
@@ -808,16 +937,17 @@ void MainWindow::refresh_downloads_list() {
             status_str = prog.error_message.empty() ? "Error" : ("Error: " + prog.error_message);
             badge_class = "idm-badge-paused";
         }
-        add_col_cell(1, status_str, 9, badge_class);
+        add_col_cell(1, status_str, badge_class, status_str.c_str());
 
         // Col 3: Time left
-        add_col_cell(2, format_eta(prog.eta_seconds), 9);
+        add_col_cell(2, format_eta(prog.eta_seconds));
 
         // Col 4: Transfer rate
-        add_col_cell(3, format_speed(prog.speed_bytes_per_sec), 9);
+        add_col_cell(3, format_speed(prog.speed_bytes_per_sec));
 
         // Col 5: Date Added
-        add_col_cell(4, sys::format_date_added(s->get_added_at()), 9);
+        const std::string date_added = sys::format_date_added(s->get_added_at());
+        add_col_cell(4, date_added, nullptr, date_added.c_str());
 
         // Col 6: Description (Domain)
         std::string domain = s->get_url();
@@ -827,7 +957,7 @@ void MainWindow::refresh_downloads_list() {
             size_t slash = domain.find('/');
             if (slash != std::string::npos) domain = domain.substr(0, slash);
         }
-        add_col_cell(5, domain, 11);
+        add_col_cell(5, domain, nullptr, domain.c_str());
 
         // Click gesture for row selection, right-click context menu, and double-click activation
         GtkGesture* click = gtk_gesture_click_new();
@@ -944,6 +1074,14 @@ void MainWindow::sync_selection_visuals() {
         }
     }
     update_toolbar_sensitivity();
+}
+
+void MainWindow::update_column_header_widths() {
+    for (size_t i = 0; i < header_col_widgets_.size(); ++i) {
+        if (header_col_widgets_[i]) {
+            gtk_widget_set_size_request(header_col_widgets_[i], scaled_col_width(i), -1);
+        }
+    }
 }
 
 void MainWindow::on_select_all_clicked() {

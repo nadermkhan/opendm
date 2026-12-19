@@ -639,7 +639,7 @@ int main(int argc, char* argv[]) {
                     }
                     if (all_done) {
                         quit_posted = true;
-                        PostMessageW(main_win->get_hwnd(), WM_CLOSE, 0, 0);
+                        main_win->request_exit();
                     }
                 }
             }
@@ -672,21 +672,30 @@ int main(int argc, char* argv[]) {
             app = gtk_application_new("com.opendm.app", G_APPLICATION_DEFAULT_FLAGS);
         }
 
-        // Register quit action on app for Tasks -> Exit menubar item
-        GSimpleAction* act_quit = g_simple_action_new("quit", nullptr);
-        g_signal_connect(act_quit, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant*, gpointer a) {
-            g_application_quit(G_APPLICATION(a));
-        }), app);
-        g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(act_quit));
-
         struct AppContext {
             opendm::CliOptions opts;
             std::unique_ptr<opendm::MainWindow> main_win;
             opendm::IpcServer* ipc{nullptr};
         } ctx{opts, nullptr, &ipc_server};
 
+        // Register quit action on app for Tasks -> Exit menubar item
+        GSimpleAction* act_quit = g_simple_action_new("quit", nullptr);
+        g_signal_connect(act_quit, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant*, gpointer user_data) {
+            auto* context = static_cast<AppContext*>(user_data);
+            if (context && context->main_win) {
+                context->main_win->request_quit();
+            } else {
+                g_application_quit(G_APPLICATION(g_application_get_default()));
+            }
+        }), &ctx);
+        g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(act_quit));
+
         g_signal_connect(app, "activate", (GCallback)(+[](GtkApplication* a, gpointer user_data) {
             auto* context = static_cast<AppContext*>(user_data);
+            if (context->main_win) {
+                context->main_win->present();
+                return;
+            }
             context->main_win = std::make_unique<opendm::MainWindow>(a);
             context->main_win->present();
 
@@ -709,7 +718,8 @@ int main(int argc, char* argv[]) {
             }
 
             if (context->opts.exit_after_download) {
-                g_timeout_add(500, +[](gpointer) -> gboolean {
+                g_timeout_add(500, +[](gpointer u) -> gboolean {
+                    auto* c = static_cast<AppContext*>(u);
                     auto sessions = opendm::QueueManager::instance().get_main_queue().get_all_sessions();
                     if (sessions.empty()) return G_SOURCE_CONTINUE;
                     bool all_done = true;
@@ -722,11 +732,15 @@ int main(int argc, char* argv[]) {
                     }
                     if (all_done) {
                         std::cout << "All downloads completed, exiting due to -q / --quit-after flag." << std::endl;
-                        g_application_quit(G_APPLICATION(g_application_get_default()));
+                        if (c && c->main_win) {
+                            c->main_win->request_quit();
+                        } else {
+                            g_application_quit(G_APPLICATION(g_application_get_default()));
+                        }
                         return G_SOURCE_REMOVE;
                     }
                     return G_SOURCE_CONTINUE;
-                }, nullptr);
+                }, context);
             }
 
             if (context->opts.url == "demo_progress" && !context->opts.screenshot_path.empty()) {

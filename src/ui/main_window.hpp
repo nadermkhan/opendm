@@ -9,6 +9,7 @@
 #include <map>
 #include "progress_dialog.hpp"
 #include "download_info_dialog.hpp"
+#include "linux_tray_icon.hpp"
 #include "selection_model.hpp"
 #include "../core/download_queue.hpp"
 
@@ -20,6 +21,7 @@ public:
     ~MainWindow();
 
     void present();
+    void request_quit();
     GtkWidget* get_widget() const { return window_; }
 
     void add_download_url(const std::string& url, const std::string& path = "",
@@ -71,6 +73,7 @@ private:
     void on_row_right_clicked(GtkGestureClick* gesture, int n_press, double x, double y, const std::string& session_id);
     void update_toolbar_sensitivity();
     void sync_selection_visuals();
+    void update_column_header_widths();
     std::vector<std::shared_ptr<DownloadSession>> get_selected_sessions() const;
     std::shared_ptr<DownloadSession> get_primary_selected_session() const;
 
@@ -109,6 +112,10 @@ private:
 
     std::string last_clipboard_url_;
     std::shared_ptr<std::atomic<bool>> alive_{std::make_shared<std::atomic<bool>>(true)};
+    std::unique_ptr<LinuxTrayIcon> tray_icon_;
+    bool force_quit_{false};
+    bool app_held_{false};
+    bool tray_notice_sent_{false};
     bool prompt_in_progress_{false};
     std::deque<DownloadPromptInfo> prompt_queue_;
 };

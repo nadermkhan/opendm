@@ -33,6 +33,7 @@ struct OptionsDialogState {
     HWND hChkClipboard{nullptr};
     HWND hChkShowComplete{nullptr};
     HWND hChkSkipStartDialog{nullptr};
+    HWND hChkMinimizeToTray{nullptr};
     HWND hComboFontScale{nullptr};
     HWND hBtnRegisterExt{nullptr};
     HWND hLblExtStatus{nullptr};
@@ -160,6 +161,10 @@ LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     bool skip_start = (SendMessageW(state->hChkSkipStartDialog, BM_GETCHECK, 0, 0) == BST_CHECKED);
                     QueueManager::instance().set_show_download_start_dialog(!skip_start);
                 }
+                if (state->hChkMinimizeToTray) {
+                    bool min_tray = (SendMessageW(state->hChkMinimizeToTray, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    QueueManager::instance().set_minimize_to_tray(min_tray);
+                }
                 if (state->hComboFontScale) {
                     int sel = static_cast<int>(SendMessageW(state->hComboFontScale, CB_GETCURSEL, 0, 0));
                     int scale_vals[] = {100, 115, 130, 145, 160, 175};
@@ -214,7 +219,7 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
     }
 
     int dlg_w = DpiHelper::scale(520, dpi);
-    int dlg_h = DpiHelper::scale(400, dpi);
+    int dlg_h = DpiHelper::scale(428, dpi);
 
     int x = 0, y = 0;
     compute_centered_pos(parent, dlg_w, dlg_h, x, y);
@@ -229,7 +234,7 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
 
     int margin_x = DpiHelper::scale(12, dpi);
     int tab_w = dlg_w - margin_x * 2 - DpiHelper::scale(16, dpi);
-    int tab_h = DpiHelper::scale(290, dpi);
+    int tab_h = DpiHelper::scale(318, dpi);
 
     state.hTab = CreateWindowExW(
         0, WC_TABCONTROLW, L"",
@@ -285,15 +290,24 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
     }
     state.tab_controls[0].push_back(state.hChkSkipStartDialog);
 
+    state.hChkMinimizeToTray = CreateWindowExW(0, L"BUTTON", L"Minimize to system tray instead of closing window",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y + DpiHelper::scale(112, dpi), page_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkMinimizeToTray, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    if (QueueManager::instance().is_minimize_to_tray()) {
+        SendMessageW(state.hChkMinimizeToTray, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[0].push_back(state.hChkMinimizeToTray);
+
     HWND hLblFontScale = CreateWindowExW(0, L"STATIC", L"UI Font Size:",
-        WS_CHILD, page_x, page_y + DpiHelper::scale(116, dpi), DpiHelper::scale(110, dpi), DpiHelper::scale(22, dpi),
+        WS_CHILD, page_x, page_y + DpiHelper::scale(144, dpi), DpiHelper::scale(110, dpi), DpiHelper::scale(22, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(hLblFontScale, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     state.tab_controls[0].push_back(hLblFontScale);
 
     state.hComboFontScale = CreateWindowExW(0, L"COMBOBOX", L"",
         WS_CHILD | CBS_DROPDOWNLIST | WS_TABSTOP,
-        page_x + DpiHelper::scale(115, dpi), page_y + DpiHelper::scale(113, dpi),
+        page_x + DpiHelper::scale(115, dpi), page_y + DpiHelper::scale(141, dpi),
         DpiHelper::scale(220, dpi), DpiHelper::scale(160, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hComboFontScale, WM_SETFONT, (WPARAM)state.hFont, TRUE);
@@ -322,7 +336,7 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
     state.tab_controls[0].push_back(state.hComboFontScale);
 
     state.hBtnRegisterExt = CreateWindowExW(0, L"BUTTON", L"Register Browser Extension Host",
-        WS_CHILD | BS_PUSHBUTTON | WS_TABSTOP, page_x, page_y + DpiHelper::scale(150, dpi),
+        WS_CHILD | BS_PUSHBUTTON | WS_TABSTOP, page_x, page_y + DpiHelper::scale(178, dpi),
         DpiHelper::scale(220, dpi), DpiHelper::scale(28, dpi),
         hwnd, (HMENU)602, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hBtnRegisterExt, WM_SETFONT, (WPARAM)state.hFont, TRUE);
@@ -332,7 +346,7 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
         ? L"Status: Registered for Chromium & Firefox browsers."
         : L"Status: Not registered yet. Click above to enable browser integration.";
     state.hLblExtStatus = CreateWindowExW(0, L"STATIC", ext_status,
-        WS_CHILD, page_x, page_y + DpiHelper::scale(186, dpi), page_w, DpiHelper::scale(36, dpi),
+        WS_CHILD, page_x, page_y + DpiHelper::scale(214, dpi), page_w, DpiHelper::scale(36, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hLblExtStatus, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     state.tab_controls[0].push_back(state.hLblExtStatus);
