@@ -220,6 +220,13 @@ bool Win32MainWindow::preprocess_message(MSG* msg) {
             }
         }
     }
+    if (msg->message == WM_KEYDOWN && hwnd_ && (msg->hwnd == hwnd_ || IsChild(hwnd_, msg->hwnd))) {
+        bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (ctrl && (msg->wParam == 'A' || msg->wParam == 'a')) {
+            on_select_all();
+            return true;
+        }
+    }
     return false;
 }
 
@@ -471,7 +478,7 @@ void Win32MainWindow::setup_downloads_view() {
 
     hListView_ = CreateWindowExW(
         WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
-        WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP,
+        WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS | WS_TABSTOP,
         sidebar_width_, 0, 600, 400,
         hwnd_, (HMENU)30, hInstance_, nullptr
     );
@@ -789,16 +796,14 @@ void Win32MainWindow::refresh_downloads_list() {
         InvalidateRect(hListView_, nullptr, FALSE);
     }
 
-    // Restore selection if matching
-    if (!selected_session_id_.empty()) {
-        for (size_t i = 0; i < visible_session_ids_.size(); ++i) {
-            if (visible_session_ids_[i] == selected_session_id_) {
-                int cur_sel = ListView_GetNextItem(hListView_, -1, LVNI_SELECTED);
-                if (cur_sel != static_cast<int>(i)) {
-                    ListView_SetItemState(hListView_, static_cast<int>(i), LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-                }
-                break;
-            }
+    // Restore multi-selection if matching
+    selection_.prune_to_visible(visible_session_ids_);
+    for (size_t i = 0; i < visible_session_ids_.size(); ++i) {
+        const bool want = selection_.is_selected(visible_session_ids_[i]);
+        const bool have = (ListView_GetItemState(hListView_, static_cast<int>(i), LVIS_SELECTED) & LVIS_SELECTED) != 0;
+        if (want != have) {
+            ListView_SetItemState(hListView_, static_cast<int>(i),
+                                  want ? LVIS_SELECTED : 0, LVIS_SELECTED);
         }
     }
 
@@ -1030,20 +1035,70 @@ bool Win32MainWindow::extract_youtube_playlist_with_progress(const std::string& 
     return state.ok;
 }
 
-std::shared_ptr<DownloadSession> Win32MainWindow::get_selected_session() {
-    int sel = ListView_GetNextItem(hListView_, -1, LVNI_SELECTED);
-    if (sel >= 0 && sel < static_cast<int>(visible_session_ids_.size())) {
-        return QueueManager::instance().find_session(visible_session_ids_[sel]);
+void Win32MainWindow::sync_model_from_listview() {
+    if (!hListView_) return;
+    std::vector<std::string> ids;
+    int idx = -1;
+    while ((idx = ListView_GetNextItem(hListView_, idx, LVNI_SELECTED)) != -1) {
+        if (idx >= 0 && idx < static_cast<int>(visible_session_ids_.size())) {
+            ids.push_back(visible_session_ids_[idx]);
+        }
     }
-    if (!selected_session_id_.empty()) {
-        for (const auto& vid : visible_session_ids_) {
-            if (vid == selected_session_id_) {
-                return QueueManager::instance().find_session(selected_session_id_);
+    int focused = ListView_GetNextItem(hListView_, -1, LVNI_FOCUSED);
+    std::string focus_id;
+    if (focused >= 0 && focused < static_cast<int>(visible_session_ids_.size()) &&
+        (ListView_GetItemState(hListView_, focused, LVIS_SELECTED) & LVIS_SELECTED)) {
+        focus_id = visible_session_ids_[focused];
+    }
+    selection_.replace_selection(ids, focus_id);
+}
+
+void Win32MainWindow::on_select_all() {
+    if (!hListView_ || visible_session_ids_.empty()) return;
+    selection_.select_all(visible_session_ids_);
+    bool prev_refresh = refreshing_list_;
+    refreshing_list_ = true;
+    ListView_SetItemState(hListView_, -1, LVIS_SELECTED, LVIS_SELECTED);
+    refreshing_list_ = prev_refresh;
+    update_toolbar_sensitivity();
+}
+
+std::vector<std::shared_ptr<DownloadSession>> Win32MainWindow::get_selected_sessions() {
+    std::vector<std::shared_ptr<DownloadSession>> out;
+    if (hListView_) {
+        int idx = -1;
+        while ((idx = ListView_GetNextItem(hListView_, idx, LVNI_SELECTED)) != -1) {
+            if (idx >= 0 && idx < static_cast<int>(visible_session_ids_.size())) {
+                if (auto s = QueueManager::instance().find_session(visible_session_ids_[idx])) {
+                    out.push_back(std::move(s));
+                }
             }
         }
-        selected_session_id_.clear();
     }
-    return nullptr;
+    if (!out.empty()) return out;
+
+    selection_.prune_to_visible(visible_session_ids_);
+    for (const auto& id : selection_.ordered_selection(visible_session_ids_)) {
+        if (auto s = QueueManager::instance().find_session(id)) {
+            out.push_back(std::move(s));
+        }
+    }
+    return out;
+}
+
+std::shared_ptr<DownloadSession> Win32MainWindow::get_selected_session() {
+    if (!selection_.primary_id().empty()) {
+        for (const auto& vid : visible_session_ids_) {
+            if (vid == selection_.primary_id()) {
+                if (auto s = QueueManager::instance().find_session(vid)) {
+                    return s;
+                }
+                break;
+            }
+        }
+    }
+    auto sel = get_selected_sessions();
+    return sel.empty() ? nullptr : sel.front();
 }
 
 void Win32MainWindow::show_progress_dialog(std::shared_ptr<DownloadSession> session) {
@@ -1062,12 +1117,12 @@ void Win32MainWindow::show_progress_dialog(std::shared_ptr<DownloadSession> sess
 }
 
 void Win32MainWindow::update_toolbar_sensitivity() {
-    auto s = get_selected_session();
-    BOOL has_sel = (s != nullptr);
+    auto selected = get_selected_sessions();
+    BOOL has_sel = !selected.empty() ? TRUE : FALSE;
     BOOL can_resume = FALSE;
     BOOL can_stop = FALSE;
 
-    if (has_sel) {
+    for (const auto& s : selected) {
         auto st = s->get_status();
         if (st == SessionStatus::PAUSED || st == SessionStatus::IDLE || st == SessionStatus::ERROR) {
             can_resume = TRUE;
@@ -1401,31 +1456,47 @@ void Win32MainWindow::on_add_url() {
 }
 
 void Win32MainWindow::on_resume() {
-    auto s = get_selected_session();
-    if (s) {
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
+    bool changed = false;
+    for (const auto& s : selected) {
         auto st = s->get_status();
         if (st == SessionStatus::PAUSED) {
             s->resume();
+            changed = true;
         } else if (st == SessionStatus::IDLE || st == SessionStatus::ERROR) {
             s->start();
+            changed = true;
         }
+    }
+    if (changed) {
         refresh_downloads_list();
     }
 }
 
 void Win32MainWindow::on_stop() {
-    auto s = get_selected_session();
-    if (s) {
-        s->pause();
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
+    bool changed = false;
+    for (const auto& s : selected) {
+        auto st = s->get_status();
+        if (st == SessionStatus::DOWNLOADING || st == SessionStatus::PROBING || st == SessionStatus::ASSEMBLING) {
+            s->pause();
+            changed = true;
+        }
+    }
+    if (changed) {
         refresh_downloads_list();
     }
 }
 
 void Win32MainWindow::on_redownload() {
-    auto s = get_selected_session();
-    if (!s) return;
-    if (s->redownload()) {
-        show_progress_dialog(s);
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
+    for (const auto& s : selected) {
+        if (s->redownload() && selected.size() == 1) {
+            show_progress_dialog(s);
+        }
     }
     refresh_downloads_list();
 }
@@ -1443,35 +1514,46 @@ void Win32MainWindow::on_delete() {
     // accelerators / LVN_KEYDOWN, so a second Delete press would re-enter here.
     if (delete_in_progress_) return;
 
-    auto s = get_selected_session();
-    if (!s) return;
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
 
     delete_in_progress_ = true;
-    const std::string id = s->get_id();
+    std::vector<std::string> ids;
+    ids.reserve(selected.size());
+    for (const auto& s : selected) {
+        ids.push_back(s->get_id());
+    }
 
-    // BUGFIX: get_filename() returns by value. The old code built the wstring from
-    // begin() of one temporary and end() of *another* temporary -> undefined
-    // behaviour (garbage-length copy => freeze, then access-violation crash).
-    const std::wstring wfn = utf8_to_wide(s->get_filename());
-    const std::wstring prompt = L"Do you want to delete \"" + wfn + L"\" from the download list?";
-    s.reset(); // don't keep the session alive across the modal loop
+    // BUGFIX: get_filename() returns by value. Build wfn safely before clearing sessions.
+    std::wstring prompt;
+    if (selected.size() == 1) {
+        const std::wstring wfn = utf8_to_wide(selected.front()->get_filename());
+        prompt = L"Do you want to delete \"" + wfn + L"\" from the download list?";
+    } else {
+        prompt = L"Do you want to delete " + std::to_wstring(selected.size()) + L" selected downloads from the download list?";
+    }
+    selected.clear(); // don't keep sessions alive across the modal loop
 
     int res = MessageBoxW(hwnd_, prompt.c_str(), L"Confirm Delete", MB_YESNO | MB_ICONQUESTION);
     if (res == IDYES) {
-        auto dlg_it = active_progress_dialogs_.find(id);
-        if (dlg_it != active_progress_dialogs_.end()) {
-            auto dlg = dlg_it->second; // keep alive until close() returns
-            active_progress_dialogs_.erase(dlg_it);
-            if (dlg) dlg->close();
-        }
+        bool removed_any = false;
+        for (const auto& id : ids) {
+            auto dlg_it = active_progress_dialogs_.find(id);
+            if (dlg_it != active_progress_dialogs_.end()) {
+                auto dlg = dlg_it->second; // keep alive until close() returns
+                active_progress_dialogs_.erase(dlg_it);
+                if (dlg) dlg->close();
+            }
 
-        // Non-blocking: threads are joined and temp files removed in the background
-        QueueManager::instance().get_main_queue().remove_session(id);
-        notified_completion_serials_.erase(id);
-
-        if (selected_session_id_ == id) {
-            selected_session_id_.clear();
+            if (QueueManager::instance().get_main_queue().remove_session(id, false)) {
+                removed_any = true;
+            }
+            notified_completion_serials_.erase(id);
         }
+        if (removed_any) {
+            QueueManager::instance().save_to_file();
+        }
+        selection_.clear();
         refresh_downloads_list();
     }
 
@@ -1499,7 +1581,6 @@ void Win32MainWindow::on_delete_completed() {
                 if (QueueManager::instance().get_main_queue().remove_session(id, false)) {
                     removed_any = true;
                     notified_completion_serials_.erase(id);
-                    if (selected_session_id_ == id) selected_session_id_.clear();
                 }
             }
         }
@@ -1668,27 +1749,31 @@ void Win32MainWindow::on_open_folder() {
 }
 
 void Win32MainWindow::on_copy_url() {
-    auto s = get_selected_session();
-    if (s) {
-        std::wstring wurl = utf8_to_wide(s->get_url());
-        if (OpenClipboard(hwnd_)) {
-            EmptyClipboard();
-            size_t len = (wurl.size() + 1) * sizeof(wchar_t);
-            HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, len);
-            if (hMem) {
-                void* p = GlobalLock(hMem);
-                if (p) {
-                    memcpy(p, wurl.c_str(), len);
-                    GlobalUnlock(hMem);
-                    if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
-                        GlobalFree(hMem);
-                    }
-                } else {
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
+    std::string combined;
+    for (size_t i = 0; i < selected.size(); ++i) {
+        if (i > 0) combined += "\r\n";
+        combined += selected[i]->get_url();
+    }
+    std::wstring wurl = utf8_to_wide(combined);
+    if (OpenClipboard(hwnd_)) {
+        EmptyClipboard();
+        size_t len = (wurl.size() + 1) * sizeof(wchar_t);
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, len);
+        if (hMem) {
+            void* p = GlobalLock(hMem);
+            if (p) {
+                memcpy(p, wurl.c_str(), len);
+                GlobalUnlock(hMem);
+                if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
                     GlobalFree(hMem);
                 }
+            } else {
+                GlobalFree(hMem);
             }
-            CloseClipboard();
         }
+        CloseClipboard();
     }
 }
 
@@ -1850,25 +1935,37 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     NMITEMACTIVATE* nmia = reinterpret_cast<NMITEMACTIVATE*>(lParam);
                     int item_idx = nmia->iItem;
                     if (item_idx >= 0 && item_idx < static_cast<int>(self->visible_session_ids_.size())) {
-                        ListView_SetItemState(self->hListView_, item_idx, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-                        self->selected_session_id_ = self->visible_session_ids_[item_idx];
+                        const bool already_selected =
+                            (ListView_GetItemState(self->hListView_, item_idx, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+                        if (!already_selected) {
+                            bool prev_refresh = self->refreshing_list_;
+                            self->refreshing_list_ = true;
+                            ListView_SetItemState(self->hListView_, -1, 0, LVIS_SELECTED);
+                            ListView_SetItemState(self->hListView_, item_idx, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                            self->refreshing_list_ = prev_refresh;
+                        }
+                        self->sync_model_from_listview();
                         self->update_toolbar_sensitivity();
                     }
-                    auto s = self->get_selected_session();
-                    if (s) {
+                    auto selected = self->get_selected_sessions();
+                    if (!selected.empty()) {
+                        const size_t sel_cnt = selected.size();
                         POINT pt;
                         GetCursorPos(&pt);
                         HMENU hPopup = CreatePopupMenu();
                         AppendMenuW(hPopup, MF_STRING, IDM_FILE_RESUME, L"Resume Download");
                         AppendMenuW(hPopup, MF_STRING, IDM_FILE_STOP, L"Stop Download");
                         AppendMenuW(hPopup, MF_STRING, IDM_FILE_REDOWNLOAD, L"Redownload");
-                        AppendMenuW(hPopup, MF_STRING, IDM_FILE_DELETE, L"Delete");
+                        std::wstring del_txt = (sel_cnt > 1)
+                            ? (L"Delete (" + std::to_wstring(sel_cnt) + L" selected)")
+                            : L"Delete";
+                        AppendMenuW(hPopup, MF_STRING, IDM_FILE_DELETE, del_txt.c_str());
                         AppendMenuW(hPopup, MF_SEPARATOR, 0, nullptr);
-                        AppendMenuW(hPopup, MF_STRING, IDM_FILE_OPEN, L"Open File");
-                        AppendMenuW(hPopup, MF_STRING, IDM_FILE_OPEN_FOLDER, L"Open Folder");
-                        AppendMenuW(hPopup, MF_STRING, IDM_FILE_COPY_URL, L"Copy URL");
+                        AppendMenuW(hPopup, MF_STRING | (sel_cnt > 1 ? MF_GRAYED : 0), IDM_FILE_OPEN, L"Open File");
+                        AppendMenuW(hPopup, MF_STRING | (sel_cnt > 1 ? MF_GRAYED : 0), IDM_FILE_OPEN_FOLDER, L"Open Folder");
+                        AppendMenuW(hPopup, MF_STRING, IDM_FILE_COPY_URL, sel_cnt > 1 ? L"Copy URLs" : L"Copy URL");
                         AppendMenuW(hPopup, MF_SEPARATOR, 0, nullptr);
-                        AppendMenuW(hPopup, MF_STRING, IDM_FILE_PROPERTIES, L"Properties...");
+                        AppendMenuW(hPopup, MF_STRING | (sel_cnt > 1 ? MF_GRAYED : 0), IDM_FILE_PROPERTIES, L"Properties...");
                         TrackPopupMenu(hPopup, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
                         DestroyMenu(hPopup);
                     }
@@ -1876,15 +1973,17 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 }
                 if (nmhdr->code == LVN_ITEMCHANGED) {
                     NMLISTVIEW* nmlv = reinterpret_cast<NMLISTVIEW*>(lParam);
-                    if ((nmlv->uChanged & LVIF_STATE) && (nmlv->uNewState & LVIS_SELECTED)) {
-                        if (nmlv->iItem >= 0 && nmlv->iItem < static_cast<int>(self->visible_session_ids_.size())) {
-                            self->selected_session_id_ = self->visible_session_ids_[nmlv->iItem];
-                        }
+                    if (!self->refreshing_list_ && (nmlv->uChanged & LVIF_STATE)) {
+                        self->sync_model_from_listview();
+                        self->update_toolbar_sensitivity();
                     }
-                    self->update_toolbar_sensitivity();
                 }
                 if (nmhdr->code == LVN_KEYDOWN) {
                     NMLVKEYDOWN* nmkd = reinterpret_cast<NMLVKEYDOWN*>(lParam);
+                    if ((GetKeyState(VK_CONTROL) & 0x8000) && (nmkd->wVKey == 'A' || nmkd->wVKey == 'a')) {
+                        self->on_select_all();
+                        return 0;
+                    }
                     if (nmkd->wVKey == VK_DELETE) {
                         self->on_delete();
                         return 0;

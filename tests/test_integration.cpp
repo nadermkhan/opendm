@@ -7,6 +7,7 @@
 #include "core/native_host_setup.hpp"
 #include "cli/cli_parser.hpp"
 #include "ipc/ipc_server.hpp"
+#include "ui/selection_model.hpp"
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <cassert>
@@ -1012,6 +1013,59 @@ int main(int argc, char* argv[]) {
         qm.set_show_download_start_dialog(prev_show_start);
         fs::remove_all(cfg_dir, ec);
         std::cout << "  [PASS] Start dialog preference persistence & auto-destination resolution verified." << std::endl;
+    }
+
+    // 22. Multi-Selection Model (Ctrl+Click, Shift+Click, Ctrl+A, Right-Click Preservation)
+    std::cout << "[Test 22] TaskSelectionModel Multi-Selection..." << std::endl;
+    {
+        const std::vector<std::string> visible = {"t1", "t2", "t3", "t4", "t5"};
+        opendm::TaskSelectionModel sel;
+
+        // Single click
+        sel.handle_click("t2", visible, 1, false, false);
+        assert(sel.count() == 1 && sel.is_selected("t2") && sel.anchor_id() == "t2");
+
+        // Ctrl+Click adds & toggles incomplete tasks
+        sel.handle_click("t4", visible, 1, true, false);
+        assert(sel.count() == 2 && sel.is_selected("t2") && sel.is_selected("t4"));
+        sel.handle_click("t2", visible, 1, true, false);
+        assert(sel.count() == 1 && !sel.is_selected("t2") && sel.is_selected("t4"));
+
+        // Shift+Click selects contiguous range from anchor ("t2") -> ("t2".."t5")
+        sel.handle_click("t2", visible, 1, false, false);
+        sel.handle_click("t5", visible, 1, false, true);
+        assert((sel.ordered_selection(visible) == std::vector<std::string>{"t2", "t3", "t4", "t5"}));
+
+        // Reverse Shift+Click adjusts range around anchor ("t2") -> ("t1", "t2")
+        sel.handle_click("t1", visible, 1, false, true);
+        assert((sel.ordered_selection(visible) == std::vector<std::string>{"t1", "t2"}));
+
+        // Ctrl+A selects all visible tasks
+        sel.select_all(visible);
+        assert(sel.count() == 5 && (sel.ordered_selection(visible) == visible));
+
+        // Right-click on already-selected item preserves multi-selection
+        sel.handle_click("t3", visible, 3, false, false);
+        assert(sel.count() == 5 && sel.primary_id() == "t3");
+
+        // Prune to subset removes vanished items while keeping remaining selection
+        sel.prune_to_visible({"t1", "t3", "t5"});
+        assert((sel.ordered_selection({"t1", "t3", "t5"}) == std::vector<std::string>{"t1", "t3", "t5"}));
+
+        // Right-click on unselected item replaces selection with that item
+        sel.handle_click("t2", visible, 1, false, false);
+        sel.handle_click("t4", visible, 3, false, false);
+        assert((sel.ordered_selection(visible) == std::vector<std::string>{"t4"}));
+
+        // Shift+Down cursor extension
+        sel.handle_click("t2", visible, 1, false, false);
+        sel.move_cursor(visible, 1, true);
+        sel.move_cursor(visible, 1, true);
+        assert((sel.ordered_selection(visible) == std::vector<std::string>{"t2", "t3", "t4"}));
+
+        sel.clear();
+        assert(sel.empty());
+        std::cout << "  [PASS] Multi-selection model behaviors verified." << std::endl;
     }
 
     std::cout << "All Subsystem Integration tests passed!" << std::endl;

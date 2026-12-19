@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include "../ipc/ipc_server.hpp"
 #include "../core/download_queue.hpp"
+#include "../ui/selection_model.hpp"
 #include "win32_download_complete_dialog.hpp"
 #include "win32_progress_dialog.hpp"
 
@@ -61,6 +62,8 @@ public:
     void on_open_folder();
     void on_copy_url();
     void show_progress_dialog(std::shared_ptr<DownloadSession> session);
+    void on_select_all();
+    std::vector<std::shared_ptr<DownloadSession>> get_selected_sessions();
     std::shared_ptr<DownloadSession> get_selected_session();
 
 private:
@@ -76,6 +79,7 @@ private:
 
     void refresh_downloads_list();
     void update_toolbar_sensitivity();
+    void sync_model_from_listview();
     void apply_dpi_scaling(UINT new_dpi);
     void notify_session_completed(const std::shared_ptr<DownloadSession>& session);
     bool extract_youtube_with_progress(const std::string& url, struct YouTubeVideoInfo& out_info, std::string& out_err);
@@ -103,7 +107,7 @@ private:
     bool dragging_splitter_{false};
 
     std::string current_category_{"All Downloads"};
-    std::string selected_session_id_;
+    TaskSelectionModel selection_;
     std::vector<std::string> visible_session_ids_;
     std::map<std::string, int> ext_icon_map_;
 

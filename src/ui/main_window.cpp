@@ -191,23 +191,51 @@ void MainWindow::setup_ui() {
             self->on_add_url_clicked();
             return GDK_EVENT_STOP;
         }
+        if (ctrl && (keyval == GDK_KEY_a || keyval == GDK_KEY_A)) {
+            self->on_select_all_clicked();
+            return GDK_EVENT_STOP;
+        }
         if (keyval == GDK_KEY_Delete) {
             self->on_delete_clicked();
             return GDK_EVENT_STOP;
         }
+        if (keyval == GDK_KEY_Escape) {
+            if (!self->selection_.empty()) {
+                self->selection_.clear();
+                self->sync_selection_visuals();
+                return GDK_EVENT_STOP;
+            }
+            return GDK_EVENT_PROPAGATE;
+        }
+        if (keyval == GDK_KEY_Up || keyval == GDK_KEY_Down) {
+            bool shift = (state & GDK_SHIFT_MASK) != 0;
+            if (!self->visible_session_ids_.empty()) {
+                self->selection_.move_cursor(
+                    self->visible_session_ids_,
+                    (keyval == GDK_KEY_Up) ? -1 : 1,
+                    shift);
+                self->sync_selection_visuals();
+                return GDK_EVENT_STOP;
+            }
+        }
         if (keyval == GDK_KEY_space) {
-            if (!self->selected_session_id_.empty()) {
-                auto s = QueueManager::instance().find_session(self->selected_session_id_);
-                if (s) {
-                    auto prog = s->get_progress();
-                    if (prog.status == SessionStatus::DOWNLOADING || prog.status == SessionStatus::PROBING) {
-                        self->on_stop_clicked();
-                    } else if (prog.status == SessionStatus::PAUSED || prog.status == SessionStatus::IDLE || prog.status == SessionStatus::ERROR) {
-                        self->on_resume_clicked();
+            auto selected = self->get_selected_sessions();
+            if (!selected.empty()) {
+                bool any_active = false;
+                for (const auto& s : selected) {
+                    auto st = s->get_status();
+                    if (st == SessionStatus::DOWNLOADING || st == SessionStatus::PROBING || st == SessionStatus::ASSEMBLING) {
+                        any_active = true;
+                        break;
                     }
                 }
+                if (any_active) {
+                    self->on_stop_clicked();
+                } else {
+                    self->on_resume_clicked();
+                }
+                return GDK_EVENT_STOP;
             }
-            return GDK_EVENT_STOP;
         }
         return GDK_EVENT_PROPAGATE;
     }), this);
@@ -259,6 +287,7 @@ void MainWindow::setup_menubar(GtkWidget* parent_box) {
 
     // 3. Downloads Menu
     GMenu* dl_menu = g_menu_new();
+    g_menu_append(dl_menu, "Select All (Ctrl+A)", "win.select_all");
     g_menu_append(dl_menu, "Pause All", "win.stop_all");
     g_menu_append(dl_menu, "Delete All Completed", "win.delete_completed");
     g_menu_append(dl_menu, "Scheduler...", "win.scheduler");
@@ -296,6 +325,7 @@ void MainWindow::setup_menubar(GtkWidget* parent_box) {
     add_win_action("properties", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_properties_clicked(); });
     add_win_action("resume", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_resume_clicked(); });
     add_win_action("stop", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_stop_clicked(); });
+    add_win_action("select_all", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_select_all_clicked(); });
     add_win_action("stop_all", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_stop_all_clicked(); });
     add_win_action("delete", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_delete_clicked(); });
     add_win_action("delete_completed", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->on_delete_completed_clicked(); });
@@ -664,7 +694,10 @@ void MainWindow::refresh_downloads_list() {
     uint64_t total_system_speed = 0;
     size_t active_count = 0;
     size_t rendered_count = 0;
+    visible_session_ids_.clear();
 
+    std::vector<std::shared_ptr<DownloadSession>> filtered_sessions;
+    filtered_sessions.reserve(sessions.size());
     for (const auto& s : sessions) {
         auto prog = s->get_progress();
         if (prog.status == SessionStatus::DOWNLOADING) {
@@ -683,6 +716,14 @@ void MainWindow::refresh_downloads_list() {
             if (cat != current_category_) continue;
         }
 
+        visible_session_ids_.push_back(s->get_id());
+        filtered_sessions.push_back(s);
+    }
+
+    selection_.prune_to_visible(visible_session_ids_);
+
+    for (const auto& s : filtered_sessions) {
+        auto prog = s->get_progress();
         rendered_count++;
 
         // Create row box matching columns
@@ -691,7 +732,7 @@ void MainWindow::refresh_downloads_list() {
         gtk_widget_set_hexpand(row_box, TRUE);
         g_object_set_data_full(G_OBJECT(row_box), "session_id", g_strdup(s->get_id().c_str()), g_free);
 
-        if (s->get_id() == selected_session_id_) {
+        if (selection_.is_selected(s->get_id())) {
             gtk_widget_add_css_class(row_box, "selected");
         }
 
@@ -779,22 +820,14 @@ void MainWindow::refresh_downloads_list() {
             const char* sid = static_cast<const char*>(g_object_get_data(G_OBJECT(gesture), "session_id"));
             if (!sid) return;
             guint button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
-            self->selected_session_id_ = sid;
-            self->update_toolbar_sensitivity();
+            GdkModifierType mods = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(gesture));
+            bool ctrl = (mods & GDK_CONTROL_MASK) != 0;
+            bool shift = (mods & GDK_SHIFT_MASK) != 0;
 
-            // Visually highlight row without rebuilding DOM/gesture
-            GtkWidget* c = gtk_widget_get_first_child(self->downloads_container_);
-            while (c) {
-                const char* csid = static_cast<const char*>(g_object_get_data(G_OBJECT(c), "session_id"));
-                if (csid && self->selected_session_id_ == csid) {
-                    gtk_widget_add_css_class(c, "selected");
-                } else {
-                    gtk_widget_remove_css_class(c, "selected");
-                }
-                c = gtk_widget_get_next_sibling(c);
-            }
+            self->selection_.handle_click(sid, self->visible_session_ids_, button, ctrl, shift);
+            self->sync_selection_visuals();
 
-            if (button == 1) { // Left-click
+            if (button == 1 && !ctrl && !shift) { // Plain left-click
                 if (n_press == 2) {
                     self->on_row_activated(sid);
                 }
@@ -856,35 +889,73 @@ void MainWindow::refresh_downloads_list() {
     update_toolbar_sensitivity();
 }
 
+std::vector<std::shared_ptr<DownloadSession>> MainWindow::get_selected_sessions() const {
+    std::vector<std::shared_ptr<DownloadSession>> out;
+    auto ordered_ids = selection_.ordered_selection(visible_session_ids_);
+    out.reserve(ordered_ids.size());
+    for (const auto& id : ordered_ids) {
+        if (auto s = QueueManager::instance().find_session(id)) {
+            out.push_back(std::move(s));
+        }
+    }
+    return out;
+}
+
+std::shared_ptr<DownloadSession> MainWindow::get_primary_selected_session() const {
+    if (!selection_.primary_id().empty()) {
+        if (auto s = QueueManager::instance().find_session(selection_.primary_id())) {
+            return s;
+        }
+    }
+    auto sel = get_selected_sessions();
+    return sel.empty() ? nullptr : sel.front();
+}
+
+void MainWindow::sync_selection_visuals() {
+    if (downloads_container_) {
+        GtkWidget* c = gtk_widget_get_first_child(downloads_container_);
+        while (c) {
+            const char* csid = static_cast<const char*>(g_object_get_data(G_OBJECT(c), "session_id"));
+            if (csid && selection_.is_selected(csid)) {
+                gtk_widget_add_css_class(c, "selected");
+            } else {
+                gtk_widget_remove_css_class(c, "selected");
+            }
+            c = gtk_widget_get_next_sibling(c);
+        }
+    }
+    update_toolbar_sensitivity();
+}
+
+void MainWindow::on_select_all_clicked() {
+    if (visible_session_ids_.empty()) return;
+    selection_.select_all(visible_session_ids_);
+    sync_selection_visuals();
+}
+
 void MainWindow::update_toolbar_sensitivity() {
-    if (selected_session_id_.empty()) {
+    auto selected = get_selected_sessions();
+    if (selected.empty()) {
         if (btn_resume_) gtk_widget_set_sensitive(btn_resume_, FALSE);
         if (btn_stop_) gtk_widget_set_sensitive(btn_stop_, FALSE);
         if (btn_delete_) gtk_widget_set_sensitive(btn_delete_, FALSE);
         return;
     }
 
-    auto s = QueueManager::instance().find_session(selected_session_id_);
-    if (!s) {
-        selected_session_id_.clear();
-        if (btn_resume_) gtk_widget_set_sensitive(btn_resume_, FALSE);
-        if (btn_stop_) gtk_widget_set_sensitive(btn_stop_, FALSE);
-        if (btn_delete_) gtk_widget_set_sensitive(btn_delete_, FALSE);
-        return;
+    bool can_resume = false;
+    bool can_stop = false;
+    for (const auto& s : selected) {
+        auto st = s->get_status();
+        if (st == SessionStatus::DOWNLOADING || st == SessionStatus::PROBING || st == SessionStatus::ASSEMBLING) {
+            can_stop = true;
+        } else if (st == SessionStatus::PAUSED || st == SessionStatus::IDLE || st == SessionStatus::ERROR) {
+            can_resume = true;
+        }
     }
 
     if (btn_delete_) gtk_widget_set_sensitive(btn_delete_, TRUE);
-    auto prog = s->get_progress();
-    if (prog.status == SessionStatus::DOWNLOADING || prog.status == SessionStatus::PROBING || prog.status == SessionStatus::ASSEMBLING) {
-        if (btn_stop_) gtk_widget_set_sensitive(btn_stop_, TRUE);
-        if (btn_resume_) gtk_widget_set_sensitive(btn_resume_, FALSE);
-    } else if (prog.status == SessionStatus::PAUSED || prog.status == SessionStatus::IDLE || prog.status == SessionStatus::ERROR) {
-        if (btn_stop_) gtk_widget_set_sensitive(btn_stop_, FALSE);
-        if (btn_resume_) gtk_widget_set_sensitive(btn_resume_, TRUE);
-    } else { // COMPLETED
-        if (btn_stop_) gtk_widget_set_sensitive(btn_stop_, FALSE);
-        if (btn_resume_) gtk_widget_set_sensitive(btn_resume_, FALSE);
-    }
+    if (btn_stop_) gtk_widget_set_sensitive(btn_stop_, can_stop ? TRUE : FALSE);
+    if (btn_resume_) gtk_widget_set_sensitive(btn_resume_, can_resume ? TRUE : FALSE);
 }
 
 void MainWindow::on_speed_limiter_clicked() {
@@ -1506,19 +1577,33 @@ void MainWindow::add_download_url(const std::string& url, const std::string& pat
 }
 
 void MainWindow::on_resume_clicked() {
-    if (selected_session_id_.empty()) return;
-    auto s = QueueManager::instance().find_session(selected_session_id_);
-    if (s) {
-        s->resume();
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
+    bool changed = false;
+    for (const auto& s : selected) {
+        auto st = s->get_status();
+        if (st == SessionStatus::PAUSED || st == SessionStatus::IDLE || st == SessionStatus::ERROR) {
+            s->resume();
+            changed = true;
+        }
+    }
+    if (changed) {
         refresh_downloads_list();
     }
 }
 
 void MainWindow::on_stop_clicked() {
-    if (selected_session_id_.empty()) return;
-    auto s = QueueManager::instance().find_session(selected_session_id_);
-    if (s) {
-        s->pause();
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
+    bool changed = false;
+    for (const auto& s : selected) {
+        auto st = s->get_status();
+        if (st == SessionStatus::DOWNLOADING || st == SessionStatus::PROBING || st == SessionStatus::ASSEMBLING) {
+            s->pause();
+            changed = true;
+        }
+    }
+    if (changed) {
         refresh_downloads_list();
     }
 }
@@ -1532,12 +1617,11 @@ void MainWindow::on_stop_all_clicked() {
 }
 
 void MainWindow::on_delete_clicked() {
-    if (selected_session_id_.empty()) return;
-    auto s = QueueManager::instance().find_session(selected_session_id_);
-    if (!s) return;
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
 
     GtkWidget* dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Delete Download");
+    gtk_window_set_title(GTK_WINDOW(dialog), selected.size() > 1 ? "Delete Downloads" : "Delete Download");
     gtk_window_set_default_size(GTK_WINDOW(dialog), 380, 160);
     gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(window_));
     gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
@@ -1549,13 +1633,16 @@ void MainWindow::on_delete_clicked() {
     gtk_widget_set_margin_bottom(vbox, 16);
     gtk_window_set_child(GTK_WINDOW(dialog), vbox);
 
-    std::string msg = "Delete \"" + s->get_filename() + "\" from OpenDM?";
+    std::string msg = (selected.size() == 1)
+        ? ("Delete \"" + selected.front()->get_filename() + "\" from OpenDM?")
+        : ("Delete " + std::to_string(selected.size()) + " selected downloads from OpenDM?");
     GtkWidget* lbl = gtk_label_new(msg.c_str());
     gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
     gtk_box_append(GTK_BOX(vbox), lbl);
 
-    GtkWidget* chk_disk = gtk_check_button_new_with_label("Also delete downloaded file from disk");
+    GtkWidget* chk_disk = gtk_check_button_new_with_label(
+        selected.size() > 1 ? "Also delete downloaded files from disk" : "Also delete downloaded file from disk");
     gtk_box_append(GTK_BOX(vbox), chk_disk);
 
     GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1574,10 +1661,16 @@ void MainWindow::on_delete_clicked() {
         MainWindow* win;
         GtkWidget* dlg;
         GtkWidget* chk;
-        std::string sid;
-        std::string path;
+        std::vector<std::string> sids;
+        std::vector<std::string> paths;
     };
-    auto* dd = new DelData{this, dialog, chk_disk, selected_session_id_, s->get_destination_path()};
+    auto* dd = new DelData{this, dialog, chk_disk, {}, {}};
+    dd->sids.reserve(selected.size());
+    dd->paths.reserve(selected.size());
+    for (const auto& s : selected) {
+        dd->sids.push_back(s->get_id());
+        dd->paths.push_back(s->get_destination_path());
+    }
 
     g_signal_connect_swapped(btn_cancel, "clicked", G_CALLBACK(+[](DelData* d) {
         gtk_window_destroy(GTK_WINDOW(d->dlg));
@@ -1586,11 +1679,23 @@ void MainWindow::on_delete_clicked() {
 
     g_signal_connect_swapped(btn_ok, "clicked", G_CALLBACK(+[](DelData* d) {
         bool del_file = gtk_check_button_get_active(GTK_CHECK_BUTTON(d->chk));
-        if (del_file && !d->path.empty()) {
-            std::error_code ec;
-            std::filesystem::remove(d->path, ec);
+        bool removed_any = false;
+        for (size_t i = 0; i < d->sids.size(); ++i) {
+            const std::string& sid = d->sids[i];
+            d->win->active_dialogs_.erase(sid);
+            if (QueueManager::instance().get_main_queue().remove_session(sid, false)) {
+                removed_any = true;
+            }
+            if (del_file && i < d->paths.size() && !d->paths[i].empty()) {
+                std::error_code ec;
+                std::filesystem::remove(d->paths[i], ec);
+            }
         }
-        d->win->on_delete_confirmed(del_file);
+        if (removed_any) {
+            QueueManager::instance().save_to_file();
+        }
+        d->win->selection_.clear();
+        d->win->refresh_downloads_list();
         gtk_window_destroy(GTK_WINDOW(d->dlg));
         delete d;
     }), dd);
@@ -1599,9 +1704,19 @@ void MainWindow::on_delete_clicked() {
 }
 
 void MainWindow::on_delete_confirmed(bool) {
-    if (selected_session_id_.empty()) return;
-    QueueManager::instance().get_main_queue().remove_session(selected_session_id_);
-    selected_session_id_.clear();
+    auto selected = get_selected_sessions();
+    if (selected.empty()) return;
+    bool removed_any = false;
+    for (const auto& s : selected) {
+        active_dialogs_.erase(s->get_id());
+        if (QueueManager::instance().get_main_queue().remove_session(s->get_id(), false)) {
+            removed_any = true;
+        }
+    }
+    if (removed_any) {
+        QueueManager::instance().save_to_file();
+    }
+    selection_.clear();
     refresh_downloads_list();
 }
 
@@ -1743,10 +1858,26 @@ void MainWindow::on_row_right_clicked(GtkGestureClick* gesture, int, double x, d
         gtk_box_append(GTK_BOX(menu_vbox), sep);
     };
 
-    auto prog = session->get_progress();
-    bool is_active = (prog.status == SessionStatus::DOWNLOADING || prog.status == SessionStatus::PROBING || prog.status == SessionStatus::ASSEMBLING);
-    bool is_paused = (prog.status == SessionStatus::PAUSED || prog.status == SessionStatus::IDLE || prog.status == SessionStatus::ERROR);
-    bool is_completed = (prog.status == SessionStatus::COMPLETED);
+    auto selected = get_selected_sessions();
+    bool is_active = false;
+    bool is_paused = false;
+    bool is_completed = false;
+    if (selected.empty()) {
+        auto prog = session->get_progress();
+        is_active = (prog.status == SessionStatus::DOWNLOADING || prog.status == SessionStatus::PROBING || prog.status == SessionStatus::ASSEMBLING);
+        is_paused = (prog.status == SessionStatus::PAUSED || prog.status == SessionStatus::IDLE || prog.status == SessionStatus::ERROR);
+        is_completed = (prog.status == SessionStatus::COMPLETED);
+    } else {
+        for (const auto& s : selected) {
+            auto prog = s->get_progress();
+            if (prog.status == SessionStatus::DOWNLOADING || prog.status == SessionStatus::PROBING || prog.status == SessionStatus::ASSEMBLING) {
+                is_active = true;
+            } else if (prog.status == SessionStatus::PAUSED || prog.status == SessionStatus::IDLE || prog.status == SessionStatus::ERROR) {
+                is_paused = true;
+            }
+        }
+        is_completed = (selected.size() == 1 && selected.front()->get_status() == SessionStatus::COMPLETED);
+    }
 
     add_item("Resume Download", "media-playback-start-symbolic", [](MainWindow* w, const std::string&) {
         w->on_resume_clicked();
@@ -1757,11 +1888,17 @@ void MainWindow::on_row_right_clicked(GtkGestureClick* gesture, int, double x, d
     }, is_active);
 
     add_item("Redownload", "view-refresh-symbolic", [](MainWindow* w, const std::string& sid) {
-        auto s = QueueManager::instance().find_session(sid);
-        if (s) {
-            s->redownload();
-            w->refresh_downloads_list();
+        auto sel = w->get_selected_sessions();
+        if (sel.empty()) {
+            if (auto s = QueueManager::instance().find_session(sid)) {
+                s->redownload();
+            }
+        } else {
+            for (const auto& s : sel) {
+                s->redownload();
+            }
         }
+        w->refresh_downloads_list();
     });
 
     add_separator();
@@ -1784,19 +1921,35 @@ void MainWindow::on_row_right_clicked(GtkGestureClick* gesture, int, double x, d
             std::string uri = "file://" + parent_dir;
             g_app_info_launch_default_for_uri(uri.c_str(), nullptr, nullptr);
         }
-    });
+    }, selected.size() <= 1);
 
     add_separator();
 
-    add_item("Copy URL to Clipboard", "edit-copy-symbolic", [](MainWindow* w, const std::string& sid) {
-        auto s = QueueManager::instance().find_session(sid);
-        if (s && w->get_widget()) {
+    add_item(selected.size() > 1 ? "Copy URLs to Clipboard" : "Copy URL to Clipboard",
+             "edit-copy-symbolic", [](MainWindow* w, const std::string& sid) {
+        if (!w->get_widget()) return;
+        std::string text;
+        auto sel = w->get_selected_sessions();
+        if (sel.empty()) {
+            if (auto s = QueueManager::instance().find_session(sid)) {
+                text = s->get_url();
+            }
+        } else {
+            for (size_t i = 0; i < sel.size(); ++i) {
+                if (i > 0) text += "\n";
+                text += sel[i]->get_url();
+            }
+        }
+        if (!text.empty()) {
             GdkClipboard* clip = gtk_widget_get_clipboard(w->get_widget());
-            gdk_clipboard_set_text(clip, s->get_url().c_str());
+            gdk_clipboard_set_text(clip, text.c_str());
         }
     });
 
-    add_item("Delete", "edit-delete-symbolic", [](MainWindow* w, const std::string&) {
+    std::string del_label = (selected.size() > 1)
+        ? ("Delete (" + std::to_string(selected.size()) + " selected)")
+        : "Delete";
+    add_item(del_label.c_str(), "edit-delete-symbolic", [](MainWindow* w, const std::string&) {
         w->on_delete_clicked();
     });
 
@@ -1804,7 +1957,7 @@ void MainWindow::on_row_right_clicked(GtkGestureClick* gesture, int, double x, d
 
     add_item("Properties", "document-properties-symbolic", [](MainWindow* w, const std::string&) {
         w->on_properties_clicked();
-    });
+    }, selected.size() <= 1);
 
     gtk_popover_popup(GTK_POPOVER(popover));
 }
@@ -1851,8 +2004,7 @@ void MainWindow::on_batch_import_clicked() {
 }
 
 void MainWindow::on_properties_clicked() {
-    if (selected_session_id_.empty()) return;
-    auto s = QueueManager::instance().find_session(selected_session_id_);
+    auto s = get_primary_selected_session();
     if (s) {
         PropertiesDialog::show(GTK_WINDOW(window_), s);
     }
