@@ -1,0 +1,33 @@
+#pragma once
+
+// Auto-generated from VERSION by CMake. Do not edit manually.
+#define OPENDM_VERSION_MAJOR @OPENDM_VERSION_MAJOR@
+#define OPENDM_VERSION_MINOR @OPENDM_VERSION_MINOR@
+#define OPENDM_VERSION_PATCH @OPENDM_VERSION_PATCH@
+#define OPENDM_VERSION_STR   "@OPENDM_VERSION_STR@"
+#define OPENDM_VERSION_RC    @OPENDM_VERSION_MAJOR@,@OPENDM_VERSION_MINOR@,@OPENDM_VERSION_PATCH@,0
+#define OPENDM_BUILD_COMMIT  "@OPENDM_BUILD_COMMIT@"
+#define OPENDM_REPO_OWNER    "nadermkhan"
+#define OPENDM_REPO_NAME     "opendm"
+#define OPENDM_REPO_URL      "https://github.com/nadermkhan/opendm"
+#define OPENDM_RELEASES_URL  "https://github.com/nadermkhan/opendm/releases"
+#define OPENDM_RELEASES_API_URL "https://api.github.com/repos/nadermkhan/opendm/releases"
+#define OPENDM_LATEST_RELEASE_API_URL "https://api.github.com/repos/nadermkhan/opendm/releases/latest"
+
+#ifdef __cplusplus
+namespace opendm {
+namespace version {
+
+inline constexpr int kMajor = OPENDM_VERSION_MAJOR;
+inline constexpr int kMinor = OPENDM_VERSION_MINOR;
+inline constexpr int kPatch = OPENDM_VERSION_PATCH;
+inline constexpr const char* kString = OPENDM_VERSION_STR;
+inline constexpr const char* kBuildCommit = OPENDM_BUILD_COMMIT;
+inline constexpr const char* kRepoUrl = OPENDM_REPO_URL;
+inline constexpr const char* kReleasesUrl = OPENDM_RELEASES_URL;
+inline constexpr const char* kReleasesApiUrl = OPENDM_RELEASES_API_URL;
+inline constexpr const char* kLatestReleaseApiUrl = OPENDM_LATEST_RELEASE_API_URL;
+
+} // namespace version
+} // namespace opendm
+#endif

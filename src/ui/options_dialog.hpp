@@ -33,6 +33,8 @@ private:
     // General widgets
     GtkWidget* chk_skip_start_dialog_{nullptr};
     GtkWidget* chk_minimize_to_tray_{nullptr};
+    GtkWidget* chk_auto_update_{nullptr};
+    GtkWidget* chk_include_prereleases_{nullptr};
     GtkWidget* combo_font_scale_{nullptr};
 
     // Category widgets

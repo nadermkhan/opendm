@@ -189,6 +189,20 @@ public:
     std::string get_intercept_extensions() const;
     bool is_intercept_extension(const std::string& ext) const;
 
+    // Update checker & What's New state
+    void set_check_updates_on_startup(bool enable);
+    bool is_check_updates_on_startup() const;
+    void set_include_prereleases(bool enable);
+    bool is_include_prereleases() const;
+    void set_last_update_check_epoch(int64_t epoch);
+    int64_t get_last_update_check_epoch() const;
+    void set_skipped_version(const std::string& ver);
+    std::string get_skipped_version() const;
+    void set_last_seen_version(const std::string& ver);
+    std::string get_last_seen_version() const;
+    void set_update_etag(const std::string& etag);
+    std::string get_update_etag() const;
+
     // Category folder lookup and collision-safe auto-destination path resolution
     std::string get_category_save_dir(const std::string& category) const;
     std::string resolve_auto_destination_path(const std::string& url,
@@ -251,6 +265,12 @@ private:
     std::atomic<bool> monitor_clipboard_{true};
     std::atomic<bool> show_categories_sidebar_{true};
     std::atomic<bool> use_category_subfolders_{true};
+    std::atomic<bool> check_updates_on_startup_{true};
+    std::atomic<bool> include_prereleases_{false};
+    std::atomic<int64_t> last_update_check_epoch_{0};
+    std::string skipped_version_;
+    std::string last_seen_version_;
+    std::string update_etag_;
     mutable std::atomic<bool> dirty_{false};
 
     std::mutex teardown_mutex_;

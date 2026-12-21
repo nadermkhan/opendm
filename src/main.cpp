@@ -5,6 +5,7 @@
 #include "core/site_logon.hpp"
 #include "core/youtube_engine.hpp"
 #include "core/native_host_setup.hpp"
+#include "core/update_checker.hpp"
 #include "core/win32_unicode.hpp"
 #include "cli/cli_parser.hpp"
 #include "ipc/ipc_server.hpp"
@@ -110,6 +111,44 @@ int main(int argc, char* argv[]) {
         opendm::CliParser::print_version();
         curl_global_cleanup();
         return 0;
+    }
+
+    if (opts.check_update) {
+#ifdef _WIN32
+        ensure_console_attached_if_needed();
+#endif
+        opendm::UpdateCheckOptions uopts;
+        uopts.current_version = OPENDM_VERSION_STR;
+        auto info = opendm::UpdateChecker::check_for_updates(uopts);
+        int exit_code = 0;
+        if (info.status == opendm::UpdateCheckStatus::UpdateAvailable ||
+            info.status == opendm::UpdateCheckStatus::Skipped) {
+            std::cout << "Update available: " << info.current_version
+                      << " -> " << info.latest_version << "\n";
+            if (!info.asset_name.empty()) {
+                std::cout << "Package: " << info.asset_name << "\n";
+            }
+            if (!info.asset_url.empty()) {
+                std::cout << "Download: " << info.asset_url << "\n";
+            }
+            if (!info.asset_sha256.empty()) {
+                std::cout << "SHA-256: " << info.asset_sha256 << "\n";
+            }
+            if (!info.release_url.empty()) {
+                std::cout << "Release: " << info.release_url << "\n";
+            }
+            exit_code = 10;
+        } else if (info.status == opendm::UpdateCheckStatus::UpToDate ||
+                   info.status == opendm::UpdateCheckStatus::NotModified) {
+            std::cout << "OpenDM " << info.current_version << " is up to date.\n";
+            exit_code = 0;
+        } else {
+            std::cerr << "Update check failed (" << opendm::UpdateChecker::status_to_string(info.status)
+                      << "): " << info.error_message << "\n";
+            exit_code = 1;
+        }
+        curl_global_cleanup();
+        return exit_code;
     }
 
     if (opts.register_native_host) {

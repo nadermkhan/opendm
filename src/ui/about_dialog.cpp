@@ -1,5 +1,8 @@
 #include "about_dialog.hpp"
+#include "update_dialog.hpp"
+#include "whats_new_dialog.hpp"
 #include "ui_assets.hpp"
+#include "../core/update_checker.hpp"
 #include <gio/gio.h>
 
 namespace opendm {
@@ -48,7 +51,12 @@ void AboutDialog::setup_ui() {
     gtk_label_set_xalign(GTK_LABEL(lbl_app), 0.0f);
     gtk_box_append(GTK_BOX(title_vbox), lbl_app);
 
-    GtkWidget* lbl_version = gtk_label_new("Version 1.0.0 (Linux x86_64) • Native GTK4");
+    std::string ver_label = "Version " + std::string(OPENDM_VERSION_STR);
+    if (OPENDM_BUILD_COMMIT[0] != '\0') {
+        ver_label += " [" + std::string(OPENDM_BUILD_COMMIT) + "]";
+    }
+    ver_label += " (Linux x86_64) • Native GTK4";
+    GtkWidget* lbl_version = gtk_label_new(ver_label.c_str());
     gtk_widget_add_css_class(lbl_version, "idm-about-sub");
     gtk_label_set_xalign(GTK_LABEL(lbl_version), 0.0f);
     gtk_box_append(GTK_BOX(title_vbox), lbl_version);
@@ -110,9 +118,21 @@ void AboutDialog::setup_ui() {
     gtk_box_append(GTK_BOX(main_vbox), license_box);
 
     // 5. Bottom Actions
-    GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_margin_top(btn_box, 8);
     gtk_box_append(GTK_BOX(main_vbox), btn_box);
+
+    GtkWidget* btn_update = gtk_button_new_with_label("Check for Updates...");
+    g_signal_connect_swapped(btn_update, "clicked", G_CALLBACK(+[](AboutDialog* self) {
+        UpdateDialog::show(GTK_WINDOW(self->dialog_), std::nullopt, true);
+    }), this);
+    gtk_box_append(GTK_BOX(btn_box), btn_update);
+
+    GtkWidget* btn_whats_new = gtk_button_new_with_label("What's New...");
+    g_signal_connect_swapped(btn_whats_new, "clicked", G_CALLBACK(+[](AboutDialog* self) {
+        WhatsNewDialog::show(GTK_WINDOW(self->dialog_));
+    }), this);
+    gtk_box_append(GTK_BOX(btn_box), btn_whats_new);
 
     GtkWidget* spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(spacer, TRUE);

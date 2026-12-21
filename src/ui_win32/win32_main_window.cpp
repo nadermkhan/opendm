@@ -5,6 +5,8 @@
 #include "win32_download_complete_dialog.hpp"
 #include "win32_options_dialog.hpp"
 #include "win32_about_dialog.hpp"
+#include "win32_update_dialog.hpp"
+#include "win32_whats_new_dialog.hpp"
 #include "win32_properties_dialog.hpp"
 #include "win32_zip_preview_dialog.hpp"
 #include "win32_youtube_format_dialog.hpp"
@@ -15,6 +17,7 @@
 #include "resource.h"
 #include "../core/batch_importer.hpp"
 #include "../core/site_logon.hpp"
+#include "../core/update_checker.hpp"
 #include "../core/youtube_engine.hpp"
 #include "../core/win32_unicode.hpp"
 
@@ -57,6 +60,8 @@ constexpr UINT WM_APP_PRESENT_MAIN       = WM_APP + 42;
 constexpr UINT WM_APP_TRAYICON           = WM_APP + 43;
 constexpr UINT WM_APP_PROGRESS_COMPLETED = WM_APP + 201;
 constexpr UINT WM_APP_YT_EXTRACT_DONE    = WM_APP + 203;
+constexpr UINT WM_APP_UPDATE_AVAILABLE   = WM_APP + 242;
+constexpr UINT_PTR IDT_STARTUP_UPDATE    = 2099;
 
 constexpr UINT ID_TRAY_OPEN              = 2001;
 constexpr UINT ID_TRAY_ADD_URL           = 2002;
@@ -340,6 +345,7 @@ void Win32MainWindow::setup_ui() {
     create_tray_icon();
 
     timer_id_ = SetTimer(hwnd_, 10, 400, nullptr);
+    SetTimer(hwnd_, IDT_STARTUP_UPDATE, 1800, nullptr);
 }
 
 void Win32MainWindow::setup_menubar() {
@@ -397,6 +403,9 @@ void Win32MainWindow::setup_menubar() {
 
     // 5. Help Menu
     HMENU hHelp = CreatePopupMenu();
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_CHECK_UPDATE, L"Check for Updates...");
+    AppendMenuW(hHelp, MF_STRING, IDM_HELP_WHATS_NEW, L"What's New...");
+    AppendMenuW(hHelp, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hHelp, MF_STRING, IDM_HELP_ABOUT, L"About OpenDM");
     AppendMenuW(hHelp, MF_STRING, IDM_HELP_GITHUB, L"GitHub Repository...");
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hHelp, L"Help");
@@ -1479,6 +1488,9 @@ void Win32MainWindow::prompt_download(const DownloadPromptInfo& info) {
         if (!res.info.referer.empty()) session->set_header("Referer", res.info.referer);
         if (!res.info.cookies.empty()) session->set_header("Cookie", res.info.cookies);
         if (!res.info.user_agent.empty()) session->set_header("User-Agent", res.info.user_agent);
+        for (const auto& [hk, hv] : res.info.extra_headers) {
+            if (!hk.empty() && !hv.empty()) session->set_header(hk, hv);
+        }
         if (!res.info.audio_stream_url.empty()) {
             session->set_audio_stream_url(res.info.audio_stream_url);
         }
@@ -1921,9 +1933,53 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             return 0;
         }
         case WM_TIMER: {
+            if (wParam == IDT_STARTUP_UPDATE) {
+                KillTimer(hwnd, IDT_STARTUP_UPDATE);
+                auto& qm = QueueManager::instance();
+                std::string last_seen = qm.get_last_seen_version();
+                if (last_seen.empty()) {
+                    qm.set_last_seen_version(OPENDM_VERSION_STR);
+                    qm.mark_dirty();
+                } else if (UpdateChecker::should_show_whats_new(last_seen, OPENDM_VERSION_STR)) {
+                    qm.set_last_seen_version(OPENDM_VERSION_STR);
+                    qm.mark_dirty();
+                    Win32WhatsNewDialog::show(hwnd);
+                }
+                if (UpdateChecker::should_auto_check(
+                        qm.is_check_updates_on_startup(),
+                        qm.get_last_update_check_epoch(),
+                        UpdateChecker::now_epoch_seconds())) {
+                    UpdateCheckOptions opts;
+                    opts.current_version = OPENDM_VERSION_STR;
+                    opts.skipped_version = qm.get_skipped_version();
+                    opts.if_none_match_etag = qm.get_update_etag();
+                    opts.include_prereleases = qm.is_include_prereleases();
+                    UpdateChecker::check_async(opts, [hwnd](UpdateInfo info) {
+                        if (!info.etag.empty()) {
+                            QueueManager::instance().set_update_etag(info.etag);
+                        }
+                        QueueManager::instance().set_last_update_check_epoch(UpdateChecker::now_epoch_seconds());
+                        QueueManager::instance().mark_dirty();
+                        if (info.status == UpdateCheckStatus::UpdateAvailable) {
+                            auto* payload = new UpdateInfo(std::move(info));
+                            if (!PostMessageW(hwnd, WM_APP_UPDATE_AVAILABLE, 0, reinterpret_cast<LPARAM>(payload))) {
+                                delete payload;
+                            }
+                        }
+                    });
+                }
+                return 0;
+            }
             if (self) {
                 self->refresh_downloads_list();
                 QueueManager::instance().save_if_dirty();
+            }
+            return 0;
+        }
+        case WM_APP_UPDATE_AVAILABLE: {
+            std::unique_ptr<UpdateInfo> payload(reinterpret_cast<UpdateInfo*>(lParam));
+            if (self && payload && IsWindow(hwnd)) {
+                Win32UpdateDialog::show(hwnd, *payload, false);
             }
             return 0;
         }
@@ -2155,12 +2211,20 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 case IDM_VIEW_FONT_LARGER: self->adjust_font_scale(15); return 0;
                 case IDM_VIEW_FONT_SMALLER: self->adjust_font_scale(-15); return 0;
                 case IDM_VIEW_FONT_RESET: self->set_font_scale(115); return 0;
+                case IDM_HELP_CHECK_UPDATE: {
+                    Win32UpdateDialog::show(hwnd, std::nullopt, true);
+                    return 0;
+                }
+                case IDM_HELP_WHATS_NEW: {
+                    Win32WhatsNewDialog::show(hwnd);
+                    return 0;
+                }
                 case IDM_HELP_ABOUT: {
                     Win32AboutDialog::show(hwnd);
                     return 0;
                 }
                 case IDM_HELP_GITHUB: {
-                    ShellExecuteW(hwnd, L"open", L"https://github.com/nadermkhan/", nullptr, nullptr, SW_SHOWNORMAL);
+                    ShellExecuteW(hwnd, L"open", sys::utf8_to_wide(OPENDM_REPO_URL).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                     return 0;
                 }
                 case IDM_TASKS_EXIT:

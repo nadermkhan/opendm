@@ -63,6 +63,138 @@ export const BINARY_DOWNLOAD_CONTENT_TYPES = new Set([
 export const MEDIA_PLAYLIST_EXTS = new Set(["m3u8", "mpd"]);
 export const MEDIA_SEGMENT_EXTS = new Set(["m4s", "ts", "cmfv", "cmfa"]);
 export const SUBTITLE_FILE_EXTS = new Set(["vtt", "srt", "ass", "ssa", "sub"]);
+
+// Request-header allow-list matching MAX Video Downloader report §5.1
+export const CAPTURED_HEADER_ALLOWLIST = new Set([
+  "origin",
+  "referer",
+  "user-agent",
+  "cookie",
+  "accept",
+  "accept-language",
+  "content-type",
+  "authorization",
+  "proxy-authorization",
+]);
+
+export function filterCapturedHeaders(requestHeaders) {
+  const out = {};
+  if (!Array.isArray(requestHeaders)) return out;
+  for (const h of requestHeaders) {
+    if (!h?.name || !h?.value) continue;
+    const lower = h.name.toLowerCase();
+    if (
+      CAPTURED_HEADER_ALLOWLIST.has(lower) ||
+      lower.startsWith("x-") ||
+      lower.startsWith("sec-fetch-") ||
+      lower.startsWith("sec-ch-ua")
+    ) {
+      out[h.name] = String(h.value);
+    }
+  }
+  return out;
+}
+
+// Decodes Facebook / Instagram CDN `efg` base64 query metadata (report §5.2)
+export function decodeMetaEfgParam(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  try {
+    const u = new URL(rawUrl);
+    const h = u.hostname.toLowerCase();
+    if (!h.includes("fbcdn.net") && !h.includes("cdninstagram.com")) return null;
+    const efg = u.searchParams.get("efg");
+    if (!efg) return null;
+    let b64 = efg.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const decoded =
+      typeof atob === "function"
+        ? atob(b64)
+        : Buffer.from(b64, "base64").toString("utf8");
+    const parsed = JSON.parse(decoded);
+    const tag = String(parsed?.vencode_tag || "");
+    const bitrate = Number(parsed?.bitrate || 0);
+    const duration = Number(parsed?.duration_s || 0);
+    const isAudioOnly =
+      /audio|heaac|aac|opus/i.test(tag) && !/video|avc|vp9|av1|h264|h265/i.test(tag);
+    const resMatch = tag.match(/(\d{3,4})p/i) || tag.match(/\.(\d{3,4})\./);
+    const quality = resMatch ? `${resMatch[1]}p` : "";
+    return {
+      vencodeTag: tag,
+      bitrate: Number.isFinite(bitrate) ? bitrate : 0,
+      duration: Number.isFinite(duration) ? duration : 0,
+      quality,
+      isAudioOnly,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Strips byte-range segment params from Facebook/Instagram progressive URLs so full files download
+export function stripByteRangeParams(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return rawUrl || "";
+  try {
+    const u = new URL(rawUrl);
+    let changed = false;
+    for (const p of ["bytestart", "byteend", "bytes"]) {
+      if (u.searchParams.has(p)) {
+        u.searchParams.delete(p);
+        changed = true;
+      }
+    }
+    return changed ? u.href : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+// Magic-byte sniffing for extension-less streams (report §5.3 VS())
+export function sniffManifestSignature(sampleText) {
+  if (!sampleText || typeof sampleText !== "string") return null;
+  const trimmed = sampleText.replace(/^\uFEFF/, "").trimStart();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("#EXTM3U")) {
+    return { streamType: "hls", ext: "m3u8", isPlaylist: true, isAudio: false, isSubtitle: false };
+  }
+  const head = trimmed.slice(0, 512).toLowerCase();
+  if (head.includes("<mpd") && (head.includes("urn:mpeg:dash:schema:mpd") || head.includes("mediapresentationduration") || head.includes("<period"))) {
+    return { streamType: "dash", ext: "mpd", isPlaylist: true, isAudio: false, isSubtitle: false };
+  }
+  if (trimmed.startsWith("WEBVTT")) {
+    return { streamType: "subtitle", ext: "vtt", isPlaylist: false, isAudio: false, isSubtitle: true };
+  }
+  if (/^\d+\s*\r?\n\d{2}:\d{2}:\d{2},\d{3}\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}/.test(trimmed)) {
+    return { streamType: "subtitle", ext: "srt", isPlaylist: false, isAudio: false, isSubtitle: true };
+  }
+  if (head.includes("<tt") && head.includes("ttml")) {
+    return { streamType: "subtitle", ext: "ttml", isPlaylist: false, isAudio: false, isSubtitle: true };
+  }
+  return null;
+}
+
+// Heuristic gate for lightweight Range: bytes=0-4095 manifest sniffing on ambiguous extension-less URLs
+export function shouldProbeManifestSignature({ url, statusCode = 200, method = "GET", contentType = "", contentLength = 0 }) {
+  if (!isHttpUrl(url)) return false;
+  if (String(method).toUpperCase() !== "GET") return false;
+  if (statusCode < 200 || statusCode >= 300 || statusCode === 204) return false;
+  if (url.includes("googlevideo.com")) return false;
+  const ext = extractExtension(url);
+  if (ext && (WEB_ASSET_EXTENSIONS.has(ext) || MEDIA_SEGMENT_EXTS.has(ext) || MEDIA_FILE_EXTS.has(ext) || MEDIA_PLAYLIST_EXTS.has(ext) || SUBTITLE_FILE_EXTS.has(ext))) {
+    return false;
+  }
+  const ct = normalizeContentType(contentType);
+  if (ct && (ct.startsWith("image/") || ct.startsWith("font/") || ct === "text/html" || ct === "text/css" || ct.includes("javascript") || ct === "application/json")) {
+    return false;
+  }
+  if (contentLength > 2 * 1024 * 1024) return false; // Large binary blobs are not text manifests
+  const pathLow = url.toLowerCase();
+  const hasStreamHint =
+    /\/(hls|dash|playlist|manifest|master|stream|sub|subtitle|caption|vtt|srt)([/?#_-]|$)/i.test(pathLow) ||
+    ct === "text/plain" ||
+    ct === "application/octet-stream" ||
+    !ct;
+  return Boolean(hasStreamHint && (contentLength === 0 || contentLength <= 2 * 1024 * 1024));
+}
 export const AUDIO_FILE_EXTS = new Set([
   "mp3", "m4a", "m4b", "aac", "opus", "ogg", "oga", "wav", "flac", "weba", "wma", "aiff", "aif", "mpa", "amr", "ape",
 ]);
@@ -436,6 +568,16 @@ export function classifyMediaResponse({
     }
   }
 
+  const isDash =
+    ext === "mpd" ||
+    ct === "application/dash+xml" ||
+    ct === "video/vnd.mpeg.dash.mpd";
+
+  const isHls =
+    ext === "m3u8" ||
+    isAudioPlaylistMime ||
+    ct.includes("mpegurl");
+
   const resolvedExt =
     ext ||
     (isSubtitle
@@ -447,7 +589,7 @@ export function classifyMediaResponse({
             ? "ass"
             : "vtt"
       : isPlaylist
-        ? ct.includes("dash") || ct.includes("mpd")
+        ? isDash
           ? "mpd"
           : "m3u8"
         : isAudio
@@ -456,14 +598,29 @@ export function classifyMediaResponse({
             ? "webm"
             : "mp4");
 
+  const streamType = isSubtitle
+    ? "subtitle"
+    : isDash
+      ? "dash"
+      : isHls
+        ? "hls"
+        : "direct";
+
+  const metaEfg = decodeMetaEfgParam(url);
+  const cleanUrl = metaEfg ? stripByteRangeParams(url) : url;
+
   return {
-    url,
+    url: cleanUrl,
     ext: resolvedExt,
     contentType: ct,
     size: effectiveSize,
     isPlaylist,
-    isAudio,
+    isDash,
+    isAudio: metaEfg ? Boolean(metaEfg.isAudioOnly) : isAudio,
     isSubtitle,
+    streamType,
+    quality: metaEfg?.quality || "",
+    duration: metaEfg?.duration || 0,
   };
 }
 

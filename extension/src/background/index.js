@@ -147,6 +147,7 @@ async function handleExplicitDownload(opts) {
   const settings = await getSettings();
   const cookies = await getCookiesHeader(targetUrl);
   const meta = getHeaderMeta(targetUrl) || {};
+  const mergedHeaders = { ...(meta.headers || {}), ...(opts.headers || {}) };
   const payload = buildInterceptDownload({
     url: targetUrl,
     audioUrl: opts.audioUrl || "",
@@ -161,6 +162,7 @@ async function handleExplicitDownload(opts) {
     noPrompt: Boolean(opts.noPrompt ?? settings.skipStartDialog),
     addOnly: Boolean(opts.addOnly),
     preferSingleVideo: Boolean(opts.preferSingleVideo),
+    headers: Object.keys(mergedHeaders).length > 0 ? mergedHeaders : null,
   });
   return sendNativeMessage(NATIVE_HOST_NAME, payload);
 }
@@ -291,6 +293,7 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
             hostStatus = {
               connected: ping?.status === "ok",
               app_running: Boolean(ping?.app_running),
+              host_version: ping?.host_version || "",
               error: ping?.status === "ok" ? "" : ping?.message || "",
             };
           } catch (err) {
@@ -372,22 +375,32 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
         }
         const incoming = Array.isArray(msg.items) ? msg.items : [];
         let changed = false;
-        for (const rawItem of incoming.slice(0, 15)) {
+        for (const rawItem of incoming.slice(0, 25)) {
           const url = rawItem?.url || "";
           if (!isHttpUrl(url) || url.includes("googlevideo.com")) continue;
           const isSubtitle = Boolean(rawItem.isSubtitle);
+          const ext = String(rawItem.ext || (isSubtitle ? "vtt" : rawItem.isAudio ? "mp3" : "mp4")).toLowerCase();
+          const streamType = String(
+            rawItem.streamType ||
+              (isSubtitle ? "subtitle" : ext === "mpd" ? "dash" : ext === "m3u8" ? "hls" : "direct")
+          );
           const updated = await recordTabMedia(tabId, {
             url,
-            ext: String(rawItem.ext || (isSubtitle ? "vtt" : "mp3")).toLowerCase(),
-            contentType: String(rawItem.contentType || (isSubtitle ? "text/vtt" : "audio/mpeg")).toLowerCase(),
+            ext,
+            contentType: String(rawItem.contentType || (isSubtitle ? "text/vtt" : rawItem.isAudio ? "audio/mpeg" : "video/mp4")).toLowerCase(),
             size: Number(rawItem.size) || 0,
-            isPlaylist: Boolean(rawItem.isPlaylist),
+            isPlaylist: Boolean(rawItem.isPlaylist || streamType === "hls" || streamType === "dash"),
+            isDash: streamType === "dash",
             isAudio: isSubtitle ? false : Boolean(rawItem.isAudio),
             isSubtitle,
+            streamType,
+            quality: String(rawItem.quality || ""),
             filename: String(rawItem.filename || ""),
+            label: String(rawItem.label || ""),
             pageTitle: sender?.tab?.title || "",
             pageUrl: tabUrl,
-            referer: sender?.url || tabUrl,
+            referer: rawItem.referer || sender?.url || tabUrl,
+            ...(rawItem.headers && typeof rawItem.headers === "object" ? { headers: rawItem.headers } : {}),
           });
           if (updated) changed = true;
         }
@@ -433,6 +446,7 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
             pageUrl: msg.pageUrl || sender?.tab?.url || "",
             pageTitle: msg.pageTitle || sender?.tab?.title || "",
             referer: msg.referer || "",
+            headers: msg.headers && typeof msg.headers === "object" ? msg.headers : null,
             noPrompt: Boolean(msg.noPrompt),
             addOnly: Boolean(msg.addOnly),
             preferSingleVideo: Boolean(msg.preferSingleVideo),

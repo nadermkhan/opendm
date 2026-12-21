@@ -1087,20 +1087,28 @@
       const itemSubtitle = isSubtitleMediaItem(m);
       const itemAudio = !itemSubtitle && isAudioMediaItem(m);
       const extUpper = (m.ext || (itemSubtitle ? "VTT" : itemAudio ? "MP3" : "MP4")).toUpperCase();
+      const streamTag =
+        m.streamType === "dash" || extUpper === "MPD"
+          ? "DASH"
+          : m.streamType === "hls" || extUpper === "M3U8"
+            ? "HLS"
+            : extUpper;
       const sizeStr = formatBytes(m.size);
+      const qStr = m.quality ? String(m.quality) : "";
       items.push({
-        label: m.filename || `${extUpper} ${itemSubtitle ? "Subtitle" : itemAudio ? "Audio" : "Stream"}`,
+        label: m.label || m.filename || `${streamTag} ${itemSubtitle ? "Subtitle" : itemAudio ? "Audio" : "Stream"}`,
         sub: itemSubtitle
-          ? [sizeStr, extUpper, "Subtitle"].filter(Boolean).join(" • ")
+          ? [sizeStr, qStr, extUpper, "Subtitle"].filter(Boolean).join(" • ")
           : itemAudio
-            ? [sizeStr, extUpper].filter(Boolean).join(" • ") || "Audio"
-            : sizeStr || extUpper,
+            ? [sizeStr, qStr, streamTag].filter(Boolean).join(" • ") || "Audio"
+            : [sizeStr, qStr, streamTag].filter(Boolean).join(" • ") || streamTag,
         url: m.url,
         audioUrl: "",
         userAgent: "",
         referer: m.referer || "",
         contentType: m.contentType || "",
         filename: m.filename || "",
+        headers: m.headers && typeof m.headers === "object" ? m.headers : null,
         isAudio: itemAudio,
         isSubtitle: itemSubtitle,
       });
@@ -1241,6 +1249,7 @@
         referer: item.referer || "",
         contentType: item.contentType || "",
         filename: item.filename || "",
+        ...(item.headers && typeof item.headers === "object" ? { headers: item.headers } : {}),
         pageUrl: win.location?.href || "",
         pageTitle: doc.title || "",
         preferSingleVideo: Boolean(item.preferSingleVideo),

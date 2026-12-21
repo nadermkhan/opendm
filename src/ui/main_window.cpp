@@ -6,10 +6,13 @@
 #include "grabber_dialog.hpp"
 #include "add_url_dialog.hpp"
 #include "about_dialog.hpp"
+#include "update_dialog.hpp"
+#include "whats_new_dialog.hpp"
 #include "options_dialog.hpp"
 #include "youtube_format_dialog.hpp"
 #include "youtube_playlist_dialog.hpp"
 #include "ui_assets.hpp"
+#include "../core/update_checker.hpp"
 #include "../core/batch_importer.hpp"
 #include "../core/site_logon.hpp"
 #include "../core/youtube_engine.hpp"
@@ -107,6 +110,65 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
     UiAssets::apply_theme(QueueManager::instance().get_ui_font_scale_percent());
     setup_ui();
     refresh_timer_id_ = g_timeout_add(400, on_tick_refresh, this);
+
+    // Delayed startup What's New (after upgrade) & throttled background update check
+    struct StartupCheckCtx {
+        MainWindow* win;
+        std::shared_ptr<std::atomic<bool>> alive;
+    };
+    auto* sc = new StartupCheckCtx{this, alive_};
+    g_timeout_add(1800, +[](gpointer data) -> gboolean {
+        std::unique_ptr<StartupCheckCtx> c(static_cast<StartupCheckCtx*>(data));
+        if (!c->alive || !c->alive->load() || !c->win || !c->win->window_) {
+            return G_SOURCE_REMOVE;
+        }
+        auto& qm = QueueManager::instance();
+        std::string last_seen = qm.get_last_seen_version();
+        if (last_seen.empty()) {
+            qm.set_last_seen_version(OPENDM_VERSION_STR);
+            qm.mark_dirty();
+        } else if (UpdateChecker::should_show_whats_new(last_seen, OPENDM_VERSION_STR)) {
+            qm.set_last_seen_version(OPENDM_VERSION_STR);
+            qm.mark_dirty();
+            WhatsNewDialog::show(GTK_WINDOW(c->win->window_));
+        }
+
+        if (UpdateChecker::should_auto_check(
+                qm.is_check_updates_on_startup(),
+                qm.get_last_update_check_epoch(),
+                UpdateChecker::now_epoch_seconds())) {
+            UpdateCheckOptions opts;
+            opts.current_version = OPENDM_VERSION_STR;
+            opts.skipped_version = qm.get_skipped_version();
+            opts.if_none_match_etag = qm.get_update_etag();
+            opts.include_prereleases = qm.is_include_prereleases();
+            auto alive = c->alive;
+            MainWindow* win = c->win;
+            UpdateChecker::check_async(opts, [win, alive](UpdateInfo info) {
+                if (!info.etag.empty()) {
+                    QueueManager::instance().set_update_etag(info.etag);
+                }
+                QueueManager::instance().set_last_update_check_epoch(UpdateChecker::now_epoch_seconds());
+                QueueManager::instance().mark_dirty();
+                if (info.status == UpdateCheckStatus::UpdateAvailable) {
+                    struct NotifyCtx {
+                        MainWindow* win;
+                        std::shared_ptr<std::atomic<bool>> alive;
+                        UpdateInfo info;
+                    };
+                    auto* nc = new NotifyCtx{win, alive, std::move(info)};
+                    g_idle_add(+[](gpointer p) -> gboolean {
+                        std::unique_ptr<NotifyCtx> n(static_cast<NotifyCtx*>(p));
+                        if (n->alive && n->alive->load() && n->win && n->win->window_) {
+                            UpdateDialog::show(GTK_WINDOW(n->win->window_), n->info, false);
+                        }
+                        return G_SOURCE_REMOVE;
+                    }, nc);
+                }
+            });
+        }
+        return G_SOURCE_REMOVE;
+    }, sc);
 }
 
 MainWindow::~MainWindow() {
@@ -427,6 +489,8 @@ void MainWindow::setup_menubar(GtkWidget* parent_box) {
 
     // 5. Help Menu
     GMenu* help_menu = g_menu_new();
+    g_menu_append(help_menu, "Check for Updates...", "win.check_update");
+    g_menu_append(help_menu, "What's New...", "win.whats_new");
     g_menu_append(help_menu, "About OpenDM", "win.about");
     g_menu_append(help_menu, "GitHub Repository...", "win.github");
     g_menu_append_submenu(menubar_model, "Help", G_MENU_MODEL(help_menu));
@@ -462,8 +526,16 @@ void MainWindow::setup_menubar(GtkWidget* parent_box) {
     add_win_action("font_larger", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->adjust_font_scale(15); });
     add_win_action("font_smaller", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->adjust_font_scale(-15); });
     add_win_action("font_reset", +[](GSimpleAction*, GVariant*, gpointer d) { static_cast<MainWindow*>(d)->set_font_scale(115); });
+    add_win_action("check_update", +[](GSimpleAction*, GVariant*, gpointer d) {
+        auto* self = static_cast<MainWindow*>(d);
+        UpdateDialog::show(GTK_WINDOW(self->get_widget()), std::nullopt, true);
+    });
+    add_win_action("whats_new", +[](GSimpleAction*, GVariant*, gpointer d) {
+        auto* self = static_cast<MainWindow*>(d);
+        WhatsNewDialog::show(GTK_WINDOW(self->get_widget()));
+    });
     add_win_action("github", +[](GSimpleAction*, GVariant*, gpointer) {
-        g_app_info_launch_default_for_uri("https://github.com/nadermkhan/", nullptr, nullptr);
+        g_app_info_launch_default_for_uri(OPENDM_REPO_URL, nullptr, nullptr);
     });
     add_win_action("about", +[](GSimpleAction*, GVariant*, gpointer d) {
         auto* self = static_cast<MainWindow*>(d);
@@ -1393,6 +1465,9 @@ void MainWindow::enqueue_prompt_session(const DownloadPromptInfo& res, bool star
     if (!res.referer.empty()) session->set_header("Referer", res.referer);
     if (!res.cookies.empty()) session->set_header("Cookie", res.cookies);
     if (!res.user_agent.empty()) session->set_header("User-Agent", res.user_agent);
+    for (const auto& [hk, hv] : res.extra_headers) {
+        if (!hk.empty() && !hv.empty()) session->set_header(hk, hv);
+    }
 
     QueueManager::instance().get_main_queue().add_session(session, start_now);
     refresh_downloads_list();

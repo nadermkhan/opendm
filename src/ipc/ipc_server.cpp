@@ -932,7 +932,7 @@ std::string unquote_json_string(const std::string& input) {
 
 static void redact_json_fields_in_place(json& obj) {
     if (!obj.is_object()) return;
-    for (const char* key : {"cookies", "cookie", "password", "authorization", "custom_headers", "token", "post_data"}) {
+    for (const char* key : {"cookies", "cookie", "password", "authorization", "custom_headers", "headers", "token", "post_data"}) {
         if (obj.contains(key) && !obj[key].is_null() && !obj[key].empty()) {
             obj[key] = "[REDACTED]";
         }
@@ -1323,6 +1323,7 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
         prompt_info.referer = referer;
         prompt_info.cookies = info.cookies;
         prompt_info.user_agent = info.user_agent;
+        prompt_info.extra_headers = info.extra_headers;
         prompt_info.prefer_single_video = info.prefer_single_video;
         prompt_info.force_playlist = info.force_playlist;
         prompt_info.no_prompt = info.no_prompt;
@@ -1384,6 +1385,11 @@ std::string IpcServer::handle_intercept_download(const InterceptRequest& info) {
     }
     if (!info.cookies.empty()) {
         session->set_header("Cookie", info.cookies);
+    }
+    for (const auto& [hk, hv] : info.extra_headers) {
+        if (!hk.empty() && !hv.empty()) {
+            session->set_header(hk, hv);
+        }
     }
     SiteLogonManager::instance().apply_to_session(*session, url);
     if (info.connections > 0) {
@@ -1543,6 +1549,17 @@ std::string IpcServer::handle_request(const std::string& request) {
         ireq.referer = json_get_str(jreq, "referer");
         ireq.cookies = json_get_str(jreq, "cookies");
         ireq.content_type = json_get_str(jreq, "content_type");
+        if (jreq.contains("headers") && jreq["headers"].is_object()) {
+            for (const auto& [hk, hv] : jreq["headers"].items()) {
+                if (!hv.is_string() || hk.empty()) continue;
+                std::string lk = sys::ascii_tolower(hk);
+                if (lk == "host" || lk == "content-length" || lk == "connection") continue;
+                std::string val = hv.get<std::string>();
+                if (!val.empty()) {
+                    ireq.extra_headers[hk] = std::move(val);
+                }
+            }
+        }
         ireq.resp_headers = json_get_str(jreq, "resp_headers");
         ireq.is_attachment = (json_get_str(jreq, "is_attachment") == "true");
         ireq.is_explicit_user_action = (action == "download") || (json_get_str(jreq, "is_user_action") == "true");

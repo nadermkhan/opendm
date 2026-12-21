@@ -161,6 +161,18 @@ GtkWidget* OptionsDialog::build_general_tab() {
         "Keep OpenDM running in the background when clicking the close button (use Tasks -> Exit to quit)");
     gtk_box_append(GTK_BOX(vbox), chk_minimize_to_tray_);
 
+    chk_auto_update_ = gtk_check_button_new_with_label(
+        "Automatically check for updates on startup");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(chk_auto_update_),
+        QueueManager::instance().is_check_updates_on_startup() ? TRUE : FALSE);
+    gtk_box_append(GTK_BOX(vbox), chk_auto_update_);
+
+    chk_include_prereleases_ = gtk_check_button_new_with_label(
+        "Include pre-release versions (beta / RC) when checking updates");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(chk_include_prereleases_),
+        QueueManager::instance().is_include_prereleases() ? TRUE : FALSE);
+    gtk_box_append(GTK_BOX(vbox), chk_include_prereleases_);
+
     GtkWidget* lbl_display = gtk_label_new("Accessibility and text readability:");
     gtk_label_set_xalign(GTK_LABEL(lbl_display), 0.0f);
     gtk_widget_set_margin_top(lbl_display, 8);
@@ -505,6 +517,14 @@ void OptionsDialog::on_save_clicked() {
     if (chk_minimize_to_tray_) {
         bool min_tray = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_minimize_to_tray_));
         QueueManager::instance().set_minimize_to_tray(min_tray);
+    }
+    if (chk_auto_update_) {
+        bool auto_upd = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_auto_update_));
+        QueueManager::instance().set_check_updates_on_startup(auto_upd);
+    }
+    if (chk_include_prereleases_) {
+        bool pre = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_include_prereleases_));
+        QueueManager::instance().set_include_prereleases(pre);
     }
     if (combo_font_scale_) {
         guint f_idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(combo_font_scale_));

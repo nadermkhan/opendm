@@ -1,6 +1,7 @@
 #include "download_session.hpp"
 #include "curl_utils.hpp"
 #include "download_queue.hpp"
+#include "hls_parser.hpp"
 #include "media_muxer.hpp"
 #include "post_download.hpp"
 #include "win32_unicode.hpp"
@@ -1330,7 +1331,237 @@ bool DownloadSession::resolve_youtube_lazy_streams(bool force_refresh, std::stri
     return true;
 }
 
+bool DownloadSession::is_playlist_stream_url(const std::string& url) const {
+    if (url.empty()) return false;
+    size_t q = url.find_first_of("?#");
+    std::string clean = (q != std::string::npos) ? url.substr(0, q) : url;
+    std::string low = sys::ascii_tolower(clean);
+    return (low.size() >= 5 && low.compare(low.size() - 5, 5, ".m3u8") == 0) ||
+           (low.size() >= 4 && low.compare(low.size() - 4, 4, ".mpd") == 0);
+}
+
+bool DownloadSession::run_playlist_stream_download(const std::string& playlist_url, bool is_hls) {
+    const std::string ffmpeg = MediaMuxer::find_ffmpeg();
+    if (ffmpeg.empty()) {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        last_error_ = "FFmpeg is required to download HLS/DASH streams. Install FFmpeg and retry.";
+        return false;
+    }
+
+    playlist_mode_.store(true, std::memory_order_relaxed);
+    playlist_downloaded_bytes_.store(0, std::memory_order_relaxed);
+    playlist_progress_fraction_.store(0.0, std::memory_order_relaxed);
+
+    std::map<std::string, std::string> headers_copy;
+    std::string dest_path;
+    std::string audio_url_copy;
+    {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        headers_copy = custom_headers_;
+        audio_url_copy = audio_stream_url_;
+
+        // Ensure playlist output saves as a playable .mp4 container
+        fs::path dp = sys::path_from_utf8(destination_path_);
+        std::string ext = sys::ascii_tolower(sys::path_to_utf8(dp.extension()));
+        if (ext == ".m3u8" || ext == ".mpd" || ext == ".bin" || ext.empty()) {
+            fs::path parent = dp.parent_path();
+            std::string stem = sys::path_to_utf8(dp.stem());
+            if (stem.empty()) stem = "video_stream";
+            fs::path cand = parent.empty() ? fs::path(stem + ".mp4") : (parent / sys::path_from_utf8(stem + ".mp4"));
+            destination_path_ = QueueManager::instance().make_unique_destination_path(sys::path_to_utf8(cand), id_);
+            filename_ = sys::path_to_utf8(sys::path_from_utf8(destination_path_).filename());
+            category_ = "Video";
+        }
+        dest_path = destination_path_;
+    }
+
+    // Fetch HLS metadata to estimate total duration for progress bar (non-fatal if FFmpeg can still open it)
+    double total_duration_sec = 0.0;
+    if (is_hls) {
+        std::vector<std::pair<std::string, std::string>> hvec(headers_copy.begin(), headers_copy.end());
+        HlsPlaylist pl;
+        if (HlsParser::fetch_and_parse(playlist_url, pl, hvec)) {
+            if (pl.key.is_drm()) {
+                std::lock_guard<std::mutex> lock(meta_mutex_);
+                last_error_ = "Stream is DRM-protected (" + pl.key.method + ") and cannot be downloaded.";
+                return false;
+            }
+            if (pl.is_master && !pl.variants.empty()) {
+                // Probe best variant duration for progress percentage
+                HlsPlaylist var_pl;
+                if (HlsParser::fetch_and_parse(pl.variants.front().url, var_pl, hvec) && !var_pl.is_live) {
+                    total_duration_sec = var_pl.total_duration_sec;
+                }
+            } else if (!pl.is_live) {
+                total_duration_sec = pl.total_duration_sec;
+            }
+        }
+    }
+
+    std::error_code ec;
+    fs::path dest_p = sys::path_from_utf8(dest_path);
+    if (dest_p.has_parent_path()) {
+        fs::create_directories(dest_p.parent_path(), ec);
+    }
+    const std::string tmp_path = dest_path + ".opendm_stream.mp4";
+    fs::remove(sys::path_from_utf8(tmp_path), ec);
+
+    // Format captured HTTP headers for FFmpeg -headers flag (CRLF-terminated)
+    std::string ffmpeg_headers;
+    std::string ua = resolve_user_agent_for_url(playlist_url);
+    bool has_ua = false;
+    for (const auto& [k, v] : headers_copy) {
+        if (k.empty() || v.empty()) continue;
+        std::string lk = sys::ascii_tolower(k);
+        if (lk == "host" || lk == "content-length" || lk == "connection" || lk == "accept-encoding") continue;
+        if (lk == "user-agent") has_ua = true;
+        ffmpeg_headers += k + ": " + v + "\r\n";
+    }
+    if (!has_ua && !ua.empty()) {
+        ffmpeg_headers += "User-Agent: " + ua + "\r\n";
+    }
+
+    std::vector<std::string> args = {
+        "-hide_banner",
+        "-loglevel", "error",
+        "-nostats",
+        "-progress", "pipe:1",
+        "-y",
+        "-protocol_whitelist", "file,http,https,tcp,tls,crypto,subfile,data",
+        "-reconnect", "1",
+        "-reconnect_streamed", "1",
+        "-reconnect_delay_max", "5"
+    };
+    if (!ffmpeg_headers.empty()) {
+        args.push_back("-headers");
+        args.push_back(ffmpeg_headers);
+    }
+    if (is_hls) {
+        args.push_back("-allowed_extensions");
+        args.push_back("ALL");
+    }
+    args.push_back("-i");
+    args.push_back(playlist_url);
+    if (!audio_url_copy.empty()) {
+        if (!ffmpeg_headers.empty()) {
+            args.push_back("-headers");
+            args.push_back(ffmpeg_headers);
+        }
+        args.push_back("-i");
+        args.push_back(audio_url_copy);
+    }
+    args.push_back("-c");
+    args.push_back("copy");
+    if (is_hls) {
+        args.push_back("-bsf:a");
+        args.push_back("aac_adtstoasc");
+    }
+    args.push_back("-movflags");
+    args.push_back("+faststart");
+    args.push_back(tmp_path);
+
+    status_ = SessionStatus::DOWNLOADING;
+    notify_dirty();
+
+    auto start_time = std::chrono::steady_clock::now();
+    std::string last_err_line;
+    int exit_code = -1;
+
+    bool ran_ok = sys::run_hidden_process(
+        ffmpeg,
+        args,
+        [this, total_duration_sec, start_time, &last_err_line](std::string_view line) {
+            if (line.rfind("total_size=", 0) == 0) {
+                try {
+                    int64_t bytes = std::stoll(std::string(line.substr(11)));
+                    if (bytes > 0) {
+                        playlist_downloaded_bytes_.store(bytes, std::memory_order_relaxed);
+                        auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - start_time).count();
+                        if (elapsed_ms > 0) {
+                            current_speed_.store(static_cast<uint64_t>((bytes * 1000) / elapsed_ms), std::memory_order_relaxed);
+                        }
+                    }
+                } catch (...) {}
+            } else if (line.rfind("out_time_us=", 0) == 0 && total_duration_sec > 0.0) {
+                try {
+                    int64_t us = std::stoll(std::string(line.substr(12)));
+                    if (us > 0) {
+                        double sec = static_cast<double>(us) / 1000000.0;
+                        double frac = std::clamp(sec / total_duration_sec, 0.0, 0.99);
+                        playlist_progress_fraction_.store(frac, std::memory_order_relaxed);
+                        if (sec > 0.5 && playlist_downloaded_bytes_.load(std::memory_order_relaxed) > 0) {
+                            int64_t bytes = playlist_downloaded_bytes_.load(std::memory_order_relaxed);
+                            total_size_.store(static_cast<int64_t>(bytes * (total_duration_sec / sec)), std::memory_order_relaxed);
+                        }
+                    }
+                } catch (...) {}
+            } else if (!line.empty() && line.find('=') == std::string_view::npos) {
+                last_err_line = std::string(line);
+            }
+            update_speed_and_eta();
+        },
+        [this]() -> bool { return stop_requested_.load() || pause_requested_.load(); },
+        &exit_code);
+
+    if (stop_requested_ || pause_requested_) {
+        fs::remove(sys::path_from_utf8(tmp_path), ec);
+        if (pause_requested_) {
+            status_ = SessionStatus::PAUSED;
+            current_speed_ = 0;
+            eta_seconds_ = 0;
+            update_speed_and_eta();
+            notify_dirty();
+        }
+        return true;
+    }
+
+    fs::path tmp_p = sys::path_from_utf8(tmp_path);
+    if (!ran_ok || exit_code != 0 || !fs::exists(tmp_p, ec) || fs::file_size(tmp_p, ec) == 0) {
+        fs::remove(tmp_p, ec);
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        last_error_ = last_err_line.empty()
+            ? ("FFmpeg failed to download stream (exit code " + std::to_string(exit_code) + ").")
+            : last_err_line;
+        return false;
+    }
+
+    uint64_t final_bytes = fs::file_size(tmp_p, ec);
+    if (!sys::atomic_replace_file(tmp_p, dest_p, ec)) {
+        fs::remove(tmp_p, ec);
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        last_error_ = "Failed to finalize downloaded stream file: " + ec.message();
+        return false;
+    }
+
+    total_size_.store(static_cast<int64_t>(final_bytes), std::memory_order_relaxed);
+    playlist_downloaded_bytes_.store(static_cast<int64_t>(final_bytes), std::memory_order_relaxed);
+    playlist_progress_fraction_.store(1.0, std::memory_order_relaxed);
+    current_speed_.store(0, std::memory_order_relaxed);
+    eta_seconds_.store(0, std::memory_order_relaxed);
+    completed_at_.store(static_cast<int64_t>(std::time(nullptr)), std::memory_order_relaxed);
+    completion_serial_.fetch_add(1, std::memory_order_release);
+    status_ = SessionStatus::COMPLETED;
+    update_speed_and_eta();
+    notify_dirty();
+    return true;
+}
+
 void DownloadSession::run_session() {
+    if (!has_youtube_lazy_source() && is_playlist_stream_url(url_)) {
+        size_t q = url_.find_first_of("?#");
+        std::string clean = (q != std::string::npos) ? url_.substr(0, q) : url_;
+        std::string low = sys::ascii_tolower(clean);
+        bool is_hls = (low.size() >= 5 && low.compare(low.size() - 5, 5, ".m3u8") == 0);
+        if (!run_playlist_stream_download(get_active_transfer_url(), is_hls)) {
+            if (!stop_requested_ && !pause_requested_) {
+                status_ = SessionStatus::ERROR;
+                update_speed_and_eta();
+                notify_dirty();
+            }
+        }
+        return;
+    }
     const int max_jit_attempts = has_youtube_lazy_source() ? 3 : 2;
     bool tried_origin_url_fallback = false;
 
@@ -2510,7 +2741,9 @@ DownloadProgress DownloadSession::get_progress() const {
     DownloadProgress p;
     p.status = status_.load();
     p.total_size = total_size_.load();
-    p.downloaded_bytes = chunk_manager_.get_total_downloaded_bytes();
+    p.downloaded_bytes = playlist_mode_.load(std::memory_order_relaxed)
+        ? playlist_downloaded_bytes_.load(std::memory_order_relaxed)
+        : chunk_manager_.get_total_downloaded_bytes();
     const bool halting = pause_requested_.load() || stop_requested_.load();
     p.speed_bytes_per_sec = halting ? 0 : current_speed_.load();
     p.eta_seconds = halting ? 0 : eta_seconds_.load();
@@ -2527,7 +2760,9 @@ DownloadProgress DownloadSession::get_progress() const {
     p.active_connections = active;
 
     int64_t t_size = total_size_.load();
-    if (t_size > 0) {
+    if (playlist_mode_.load(std::memory_order_relaxed)) {
+        p.progress_fraction = std::clamp(playlist_progress_fraction_.load(std::memory_order_relaxed), 0.0, 1.0);
+    } else if (t_size > 0) {
         p.progress_fraction = std::clamp(static_cast<double>(p.downloaded_bytes) / t_size, 0.0, 1.0);
     } else {
         p.progress_fraction = 0.0;

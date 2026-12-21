@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag name (e.g., v1.0.0) when triggered manually'
+        description: 'Release tag name (e.g., v1.1.0) when triggered manually'
         required: false
-        default: 'v1.0.0'
+        default: ''
         type: string
 
 permissions:
@@ -34,6 +34,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Verify Version Consistency
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            node scripts/bump_version.mjs --check --check-tag "${{ github.ref_name }}"
+          else
+            node scripts/bump_version.mjs --check
+          fi
 
       - name: Build Extension Packages
         run: node extension/scripts/build.mjs
@@ -66,6 +74,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Verify Version Consistency
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            node scripts/bump_version.mjs --check --check-tag "${{ github.ref_name }}"
+          else
+            node scripts/bump_version.mjs --check
+          fi
 
       - name: Build Extension Packages
         run: node extension/scripts/build.mjs
@@ -129,6 +145,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Verify Version Consistency
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            node scripts/bump_version.mjs --check --check-tag "${{ github.ref_name }}"
+          else
+            node scripts/bump_version.mjs --check
+          fi
 
       - name: Build Extension Packages
         shell: pwsh
@@ -201,6 +225,14 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Verify Version Consistency
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            node scripts/bump_version.mjs --check --check-tag "${{ github.ref_name }}"
+          else
+            node scripts/bump_version.mjs --check
+          fi
+
       - name: Build Extension Packages
         run: node extension/scripts/build.mjs
 
@@ -252,7 +284,7 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [build-extension, build-windows, build-linux]
-    if: github.event_name != 'pull_request'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -276,12 +308,40 @@ jobs:
             opendm-extension-chromium-store.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Extract Release Notes from CHANGELOG.md
+        id: changelog
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name || '' }}"
+          if [ -z "$TAG" ]; then
+            TAG="v$(tr -d '[:space:]' < VERSION)"
+          fi
+          VER="${TAG#v}"
+          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+          node -e '
+            const fs = require("fs");
+            const ver = process.argv[1];
+            const md = fs.readFileSync("CHANGELOG.md", "utf8");
+            const esc = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const re = new RegExp(`^## \\[${esc}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`, "m");
+            const m = md.match(re);
+            if (m && m[1].trim()) {
+              fs.writeFileSync("release-assets/RELEASE_NOTES.md", m[1].trim() + "\n");
+              console.log("Extracted changelog section for", ver);
+            }
+          ' "$VER"
+          if [ -s release-assets/RELEASE_NOTES.md ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name || 'v1.0.0' }}
-          name: OpenDM ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name || 'v1.0.0' }}
-          generate_release_notes: true
+          tag_name: ${{ steps.changelog.outputs.tag_name }}
+          name: OpenDM ${{ steps.changelog.outputs.tag_name }}
+          body_path: ${{ steps.changelog.outputs.has_notes == 'true' && 'release-assets/RELEASE_NOTES.md' || '' }}
+          generate_release_notes: ${{ steps.changelog.outputs.has_notes != 'true' }}
           files: |
             release-assets/OpenDM-Windows-x64.zip
             release-assets/OpenDM-Linux-amd64.deb

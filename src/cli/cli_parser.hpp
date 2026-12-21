@@ -23,6 +23,7 @@ struct CliOptions {
     std::string screenshot_path;
     bool show_about{false};
     bool show_appreciation{false};
+    bool check_update{false};
     bool show_help{false};
     bool show_version{false};
     bool register_native_host{false};

@@ -1,181 +1,99 @@
-# OpenDM — Cross-Platform High-Speed Download Accelerator
+# OpenDM
 
 <div align="center">
 
-[![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg?style=for-the-badge&logo=c%2B%2B)](https://en.wikipedia.org/wiki/C%2B%2B20)
-[![Win32 API](https://img.shields.io/badge/GUI-Win32%20API-0078D6.svg?style=for-the-badge&logo=windows)](https://learn.microsoft.com/en-us/windows/win32/)
-[![GTK4](https://img.shields.io/badge/GUI-GTK4-green.svg?style=for-the-badge&logo=gtk)](https://www.gtk.org/)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-orange.svg?style=for-the-badge)](LICENSE)
-[![Author: Nader Mahbub Khan](https://img.shields.io/badge/Author-Nader%20Mahbub%20Khan-blue?style=for-the-badge&logo=github)](https://github.com/nadermkhan)
-[![Platform: Windows & Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey.svg?style=for-the-badge)](#quick-start)
-[![Tests: 100% Passing](https://img.shields.io/badge/Tests-7%2F7%20Passed-brightgreen.svg?style=for-the-badge)](tests/)
-[![Release Workflow](https://img.shields.io/github/actions/workflow/status/nadermkhan/opendm/release.yml?style=for-the-badge&label=Release)](.github/workflows/release.yml)
-[![Firefox Add-on](https://img.shields.io/badge/Firefox%20Add--on-Available-FF7139.svg?style=for-the-badge&logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/)
-[![Official Website](https://img.shields.io/badge/Website-opendm-0ea5e9.svg?style=for-the-badge)](https://nadermkhan.github.io/opendm/)
-[![Zero Telemetry](https://img.shields.io/badge/Telemetry-0%25%20(None)-success.svg?style=for-the-badge)](SECURITY.md)
+[![Latest Release](https://img.shields.io/github/v/release/nadermkhan/opendm?style=flat-square)](https://github.com/nadermkhan/opendm/releases/latest)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/nadermkhan/opendm/release.yml?style=flat-square&label=CI)](.github/workflows/release.yml)
+[![Firefox Add-on](https://img.shields.io/badge/Firefox%20Add--on-Install-FF7139?style=flat-square&logo=firefox-browser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-orange?style=flat-square)](LICENSE)
+[![Website](https://img.shields.io/badge/Website-opendm-0ea5e9?style=flat-square)](https://nadermkhan.github.io/opendm/)
 
-**A high-performance, native C++20 recreation of Internet Download Manager (IDM) for Windows (Win32 API) and Linux (GTK4).**  
-*Created by [Nader Mahbub Khan](https://github.com/nadermkhan) • Official Website: [nadermkhan.github.io/opendm](https://nadermkhan.github.io/opendm/)*
+**Fast, native C++20 download manager for Windows (Win32) and Linux (GTK4).**  
+Zero ads. Zero telemetry. Open source under GPL-3.0.
 
-[Website](https://nadermkhan.github.io/opendm/) • [Screenshots](#screenshots) • [Features](#features) • [Quick Start](#quick-start) • [Browser Integration](#browser-integration) • [CLI Usage](#command-line-usage) • [License](#license--attribution)
+[Screenshots](#screenshots) · [Features](#features) · [Install](#installation) · [Browser Extension](#browser-integration) · [CLI](#command-line-usage) · [Build](#building-from-source) · [Changelog](CHANGELOG.md)
 
 </div>
-
----
-
-## Overview
-
-OpenDM is a clean-room, native C++20 download accelerator built with zero bloat and native OS toolkits:
-* **Windows (10/11)**: Built directly on the **Win32 API**, **Common Controls v6**, **GDI+**, **Per-Monitor V2 High-DPI awareness**, and **Windows Named Pipes** (`\\.\pipe\opendm_pipe`) for IPC.
-* **Linux**: Built on **GTK4** and **Unix Domain Sockets** for IPC.
-
-Contributions, bug reports, and forks are welcome!
 
 ---
 
 ## Screenshots
 
-<div align="center">
+<table>
+  <tr>
+    <th width="50%">Windows (Native Win32)</th>
+    <th width="50%">Linux (Native GTK4)</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win32_main_window.png" alt="OpenDM Windows Main Window"></td>
+    <td><img src="docs/screenshots/main_window.png" alt="OpenDM Linux Main Window"></td>
+  </tr>
+</table>
 
-### Windows (Native Win32 API)
+<details>
+<summary>More screenshots (dialogs & stream selector)</summary>
 
-#### Main Interface
-![OpenDM Windows Main Window](docs/screenshots/win32_main_window.png)
+<br>
 
-#### Download File Info Dialog
-![OpenDM Windows Download File Info](docs/screenshots/win32_download_file_info.png)
+<table>
+  <tr>
+    <th width="50%">Windows</th>
+    <th width="50%">Linux</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win32_download_progress.png" alt="Windows Download Progress"></td>
+    <td><img src="docs/screenshots/download_progress.png" alt="Linux Download Progress"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win32_download_file_info.png" alt="Windows File Info Dialog"></td>
+    <td><img src="docs/screenshots/download_file_info.png" alt="Linux File Info Dialog"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/win32_youtube_options.png" alt="YouTube Stream Selector"></td>
+  </tr>
+</table>
 
-#### Download Progress & Multipart Connection Visualizer
-![OpenDM Windows Download Progress](docs/screenshots/win32_download_progress.png)
-
-#### YouTube Adaptive Video & Audio Stream Selector
-![OpenDM Windows YouTube Stream Options](docs/screenshots/win32_youtube_options.png)
-
-#### About Dialog
-![OpenDM Windows About Dialog](docs/screenshots/win32_about_dialog.png)
-
----
-
-### Linux (GTK4)
-
-#### Main Interface
-![OpenDM Linux Main Window](docs/screenshots/main_window.png)
-
-#### Download File Info Dialog
-![OpenDM Linux Download File Info](docs/screenshots/download_file_info.png)
-
-#### Download Progress & Connection Visualizer
-![OpenDM Linux Download Progress](docs/screenshots/download_progress.png)
-
-</div>
+</details>
 
 ---
 
 ## Features
 
-* **Dynamic Multipart Socket Segmentation**: Splits active downloads dynamically mid-flight up to 32 concurrent threads without connection teardown, adhering to IDM's 204 KB minimum split threshold.
-* **Adaptive YouTube & DASH Stream Engine**: Extracts adaptive video and audio streams with automatic container remuxing (MP4/WebM) so high-resolution video downloads include synchronized audio out of the box.
-* **Native ISOBMFF Muxer & fMP4 Defragmenter**: Multiplexes separate video and audio streams into fast-start `[ftyp][moov][mdat]` MP4 containers in pure C++ (with optional FFmpeg fallback for WebM/VP9/Opus).
-* **Native Cross-Platform GUI**:
-  * **Windows**: Native Win32 controls (`WC_LISTVIEW`, `WC_TREEVIEW`, `WC_TABCONTROL`), custom GDI+ Heroicons/3D toolbar rendering, Per-Monitor V2 DPI scaling, flicker-free delta list updates, and non-blocking asynchronous session teardown.
-  * **Linux**: Native GTK4 interface with custom CSS styling and responsive widgets.
-* **Browser Integration**: Native Messaging host (`opendm-native-host`) compatible with Chromium (Chrome, Brave, Edge) and Firefox, featuring thread-safe UI prompt marshaling.
-* **Pre-Download File Info Prompt**: Automatically inspects file size, categorizes destinations (`Compressed`, `Documents`, `Music`, `Programs`, `Video`), and supports folder synchronization.
-* **Remote ZIP Inspection**: Uses HTTP Range queries to read archive central directories and selectively extract individual files without fetching the entire archive.
-* **Site Grabber & Crawler**: Multi-depth website link spider with domain filtering and content-type rules.
-* **Bandwidth Pacing**: Token-bucket speed limiting per session or globally across all active downloads.
-* **Batch Import & Queue Scheduler**: Supports IDM `.ef2` batch files, text URL lists, and automated queue scheduling.
-* **Zero Telemetry**: No tracking, no ads, no remote data collection.
+- **Dynamic Multipart Downloads**: Splits active transfers into up to 32 concurrent connections with mid-flight re-segmentation, pause/resume, and weak-ETag/redirect fallback handling.
+- **Streaming Video & Audio**:
+  - YouTube adaptive video/audio extraction, playlist picker, and pure C++ ISOBMFF MP4 muxing (FFmpeg fallback for WebM/VP9/Opus).
+  - Native HLS (`.m3u8`) parser and FFmpeg-backed HLS/DASH (`.m3u8`/`.mpd`) downloader with DRM/live detection.
+  - Subtitle detection (`.vtt`/`.srt`).
+- **Browser Integration**: Native Messaging host (`opendm-native-host`) for Chromium (Chrome, Brave, Edge, Vivaldi, Opera) and Firefox with header forwarding, manifest sniffing, and site scrapers for Meta (Facebook/Instagram/Threads), TikTok, Douyin, and Vimeo.
+- **Downloads Management**: Category folders or single-folder save mode, editable file-type interception rules, speed limiter, batch `.ef2` import/export, remote ZIP preview, site grabber, queue scheduler, and system tray support.
+- **Updates & Release Notes**: Built-in GitHub Releases update checker (ETag-cached, 24h throttled, SHA-256 display), offline **What's New** dialog powered by [CHANGELOG.md](CHANGELOG.md), and extension/host version mismatch warnings.
 
 ---
 
-## Quick Start
+## Installation
 
-### Windows (MSYS2 / MinGW-w64)
+Download pre-built packages from [**GitHub Releases**](https://github.com/nadermkhan/opendm/releases/latest):
 
-#### 1. Install Dependencies
-Open an **MSYS2 MinGW64** shell and install the toolchain and required libraries:
-```bash
-pacman -S --needed mingw-w64-x86_64-toolchain \
-    mingw-w64-x86_64-cmake \
-    mingw-w64-x86_64-ninja \
-    mingw-w64-x86_64-curl \
-    mingw-w64-x86_64-zlib \
-    mingw-w64-x86_64-nlohmann-json
-```
+| Platform | Package |
+| --- | --- |
+| Windows (x64) | `OpenDM-Windows-x64.zip` (portable Win32 build) |
+| Linux (Debian / Ubuntu) | `OpenDM-Linux-amd64.deb` |
+| Linux (Portable x86_64) | `OpenDM-Linux-x86_64.tar.gz` |
+| Firefox Extension | [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/) or `opendm_extension.xpi` |
+| Chromium Extension | `opendm-extension-chromium.zip` |
 
-#### 2. Build & Verify
-```powershell
-git clone https://github.com/nadermkhan/opendm.git
-cd opendm
-
-cmake -B build -S . -G Ninja -DCMAKE_PREFIX_PATH=C:/msys64/mingw64
-cmake --build build -j
-ctest --test-dir build --output-on-failure
-```
-
-#### 3. Run
-```powershell
-.\build\opendm.exe
-```
-
----
-
-### Linux (GTK4)
-
-#### 1. Install Dependencies
-
-**Debian / Ubuntu / Linux Mint / Pop!_OS:**
-```bash
-sudo apt-get update
-sudo apt-get install -y cmake ninja-build g++ pkg-config \
-    libgtk-4-dev libcurl4-openssl-dev zlib1g-dev libssl-dev nlohmann-json3-dev
-```
-
-**Fedora / RHEL:**
-```bash
-sudo dnf install cmake ninja-build gcc-c++ gtk4-devel libcurl-devel zlib-devel openssl-devel json-devel
-```
-
-**Arch Linux:**
-```bash
-sudo pacman -S cmake ninja gcc gtk4 curl zlib openssl nlohmann-json
-```
-
-#### 2. Build & Verify
-```bash
-git clone https://github.com/nadermkhan/opendm.git
-cd opendm
-
-cmake -B build -S . -G Ninja
-cmake --build build -j$(nproc)
-ctest --test-dir build --output-on-failure
-```
-
-#### 3. Install Desktop Integration (Linux)
-```bash
-./install_desktop.sh
-```
-This installs:
-* Desktop launcher (`opendm.desktop`) and application icons.
-* Command-line binaries: `~/.local/bin/opendm` and `~/.local/bin/opendm-native-host`.
-* Native Messaging manifests for Chrome, Chromium, Brave, Edge, and Firefox.
+Verify downloads against the `SHA256SUMS.txt` attached to each release.
 
 ---
 
 ## Browser Integration
 
-The OpenDM WebExtension is officially published on **Firefox Add-ons**:  
-👉 **[Install OpenDM Integration Module for Firefox](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/)**
-
-1. **Linux**: Run `./install_desktop.sh` (or `./install_native_host.sh`) to register the Native Messaging manifests for Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Firefox, and LibreWolf.  
-   **Windows**: Launch `opendm.exe` once (auto-registers under `HKCU`), click **Options -> Register Browser Extension Host**, or run `opendm.exe --register-native-host` / `scripts/install_native_host.ps1`.
-2. **Firefox**: Install directly from [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/) (recommended), or build locally and load [`dist/extension/firefox/manifest.json`](dist/extension/firefox/manifest.json) via `about:debugging#/runtime/this-firefox`.
-3. **Chromium (Chrome / Brave / Edge / Vivaldi / Opera)**: Build the WebExtension packages locally:
-   ```bash
-   node extension/scripts/build.mjs
-   ```
-   Then navigate to `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, and select [`dist/extension/chromium/`](dist/extension/chromium/) (pinned ID: `ekehfpkieofbbgakjbmefknbbabjpoog`).
+1. **Register the native host**
+   - **Windows**: Launch `opendm.exe` once (or use **Options → Register Browser Extension Host** / `opendm.exe --register-native-host` / `scripts/install_native_host.ps1`).
+   - **Linux**: Run `./install_desktop.sh` or `./install_native_host.sh` (registers Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Firefox, and LibreWolf).
+2. **Install the extension**
+   - **Firefox**: Install from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/opendm-integration-module/), or load `dist/extension/firefox/manifest.json` via `about:debugging`.
+   - **Chromium**: Build locally (`node extension/scripts/build.mjs`), open `chrome://extensions`, enable **Developer mode**, and load `dist/extension/chromium/`.
 
 ---
 
@@ -183,57 +101,105 @@ The OpenDM WebExtension is officially published on **Firefox Add-ons**:
 
 ```bash
 # Download with 16 connections
-opendm -d https://speed.hetzner.de/100MB.bin -p ~/Downloads -c 16
+opendm -d https://example.com/file.iso -p ~/Downloads -c 16
 
-# Add to queue without starting immediately
-opendm -a -d https://speed.hetzner.de/100MB.bin -p ~/Downloads
+# Add to queue without starting, or limit speed (KB/s)
+opendm -a -d https://example.com/file.iso -p ~/Downloads
+opendm -d https://example.com/file.iso -l 500
 
-# Apply speed limit (e.g. 500 KB/s)
-opendm -d https://speed.hetzner.de/100MB.bin -l 500
+# YouTube quality / playlist download
+opendm -d "https://www.youtube.com/watch?v=..." --quality 1080p
+opendm -d "https://www.youtube.com/playlist?list=..." --playlist
 
-# Import IDM batch file (.ef2)
-opendm -i /path/to/downloads.ef2 -s
+# Import IDM batch file (.ef2) and start queue
+opendm -i downloads.ef2 -s
 
-# Silent / Headless download
+# Silent / headless download
 opendm -n -d https://example.com/archive.zip -p /tmp
+
+# Version and update check (exit 0 = up to date, 10 = update available, 1 = error)
+opendm --version
+opendm --check-update
 ```
+
+---
+
+## Building from Source
+
+### Linux (GTK4)
+
+Install dependencies:
+- **Debian / Ubuntu**: `sudo apt-get install -y cmake ninja-build g++ pkg-config libgtk-4-dev libcurl4-openssl-dev zlib1g-dev libssl-dev nlohmann-json3-dev`
+- **Fedora / RHEL**: `sudo dnf install cmake ninja-build gcc-c++ gtk4-devel libcurl-devel zlib-devel openssl-devel json-devel`
+- **Arch Linux**: `sudo pacman -S cmake ninja gcc gtk4 curl zlib openssl nlohmann-json`
+
+Build, test, and install desktop integration:
+```bash
+git clone https://github.com/nadermkhan/opendm.git
+cd opendm
+cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+ctest --test-dir build --output-on-failure -E YouTubeEngineTest
+./install_desktop.sh
+```
+
+### Windows (MSYS2 UCRT64)
+
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-cmake \
+    mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-curl \
+    mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-nlohmann-json
+cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+ctest --test-dir build --output-on-failure -E YouTubeEngineTest
+```
+
+### Browser Extension
+
+```bash
+node extension/scripts/build.mjs
+node --test tests/test_extension_suite.mjs
+node tests/test_extension_universal_panel.js
+```
+
+---
+
+## Versioning & Releases
+
+All version numbers are tracked in [VERSION](VERSION) and synced across CMake, Win32 resources, the extension manifest, `.deb`/AppStream metadata, and [docs/index.html](docs/index.html).
+
+```bash
+node scripts/bump_version.mjs --check     # Verify everything matches VERSION
+node scripts/bump_version.mjs 1.2.0       # Bump VERSION and all synced files
+```
+
+GitHub Releases are published automatically by [release.yml](.github/workflows/release.yml) when a `v*` tag is pushed (or via `workflow_dispatch`), pulling release notes from [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Project Structure
 
-```
+```text
 opendm/
 ├── src/
-│   ├── core/               # ChunkManager, DownloadSession, DownloadQueue,
-│   │                       # MediaMuxer, YouTubeEngine, DashParser, ZipPreviewer
-│   ├── ipc/                # Named Pipe (Win32) & Unix Socket (Linux) IPC server
-│   │                       # and Browser Native Messaging host
-│   ├── cli/                # Command-line interface parser
-│   ├── ui_win32/           # Native Windows Win32 API GUI, Common Controls v6,
-│   │                       # GDI+ icon renderer, and Per-Monitor V2 DPI helpers
-│   ├── ui/                 # Linux GTK4 user interface and custom widgets
-│   └── main.cpp            # Cross-platform CLI and GUI application entry point
-├── data/                   # Application icons, Win32 manifest, and UI assets
-├── tests/                  # Automated CTest suites (7/7 passing)
-├── extension/              # Unified OpenDM WebExtension source & target packager
-└── install_desktop.sh      # Linux desktop & native host installation script
+│   ├── core/        # Download engine, queues, HLS/DASH/YouTube parsers, muxer, updater
+│   ├── ipc/         # Named Pipe / Unix Socket server & Native Messaging host
+│   ├── cli/         # CLI switch parser
+│   ├── ui/          # Linux GTK4 interface
+│   ├── ui_win32/    # Windows Win32 interface & resources
+│   └── main.cpp     # Entry point
+├── extension/       # MV3 WebExtension source & packager (Chromium / Firefox)
+├── data/            # Icons, Win32 manifest, desktop & AppStream metadata
+├── scripts/         # Version bump, packaging, and native host helpers
+├── tests/           # CTest C++ suites & Node extension tests
+├── VERSION          # Single source of truth for version
+└── CHANGELOG.md     # Release notes (bundled for offline What's New)
 ```
 
 ---
 
-## Author & Maintainer
+## License & Credits
 
-* **Nader Mahbub Khan**
-  * GitHub: [@nadermkhan](https://github.com/nadermkhan)
-  * Email: muhammadnadermahbubkhan@gmail.com
-  * Repository: [https://github.com/nadermkhan/opendm](https://github.com/nadermkhan/opendm)
-
----
-
-## License & Attribution
-
-* **License**: Licensed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).
-* **Attribution (GPL-3.0 Section 7)**: All distributions, copies, and forks must retain the [NOTICE](NOTICE) file and prominently credit the creator:  
-  `Created by Nader Mahbub Khan (https://github.com/nadermkhan/opendm)`
-* **Disclaimer**: OpenDM is an independent clean-room implementation. It is not affiliated with, endorsed by, or sponsored by Tonec Inc. Internet Download Manager (IDM) is a registered trademark of Tonec Inc.
+- Created by **Nader Mahbub Khan** ([@nadermkhan](https://github.com/nadermkhan) · `muhammadnadermahbubkhan@gmail.com`).
+- Licensed under [GPL-3.0](LICENSE). Redistributions and forks must retain [NOTICE](NOTICE) and credit the creator (GPL-3.0 Section 7).
+- Independent clean-room implementation; not affiliated with or endorsed by Tonec Inc. *Internet Download Manager (IDM)* is a registered trademark of Tonec Inc.

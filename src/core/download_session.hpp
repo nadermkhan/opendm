@@ -142,6 +142,8 @@ public:
 
 private:
     void run_session();
+    bool is_playlist_stream_url(const std::string& url) const;
+    bool run_playlist_stream_download(const std::string& playlist_url, bool is_hls);
     bool probe_resource(bool* out_identity_changed = nullptr, long* out_http_code = nullptr);
     bool resolve_youtube_lazy_streams(bool force_refresh, std::string* out_err = nullptr);
     std::string get_active_transfer_url() const;
@@ -198,6 +200,9 @@ private:
 
     std::atomic<size_t> max_connections_{16};
     std::atomic<size_t> active_workers_count_{0};
+    std::atomic<bool> playlist_mode_{false};
+    std::atomic<int64_t> playlist_downloaded_bytes_{0};
+    std::atomic<double> playlist_progress_fraction_{0.0};
     std::atomic<bool> supports_ranges_{false};
     std::atomic<int64_t> total_size_{-1};
 

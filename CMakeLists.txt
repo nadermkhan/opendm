@@ -1,5 +1,46 @@
 cmake_minimum_required(VERSION 3.20)
-project(OpenDM VERSION 1.0.0 LANGUAGES C CXX)
+
+# Single source of truth for versioning: VERSION file
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" OPENDM_VERSION_RAW)
+string(STRIP "${OPENDM_VERSION_RAW}" OPENDM_VERSION_STR)
+if(OPENDM_VERSION_STR MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+    set(OPENDM_VERSION_MAJOR "${CMAKE_MATCH_1}")
+    set(OPENDM_VERSION_MINOR "${CMAKE_MATCH_2}")
+    set(OPENDM_VERSION_PATCH "${CMAKE_MATCH_3}")
+else()
+    message(FATAL_ERROR "Invalid VERSION file contents: '${OPENDM_VERSION_STR}'")
+endif()
+
+set(OPENDM_BUILD_COMMIT "")
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE OPENDM_BUILD_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+endif()
+
+project(OpenDM VERSION "${OPENDM_VERSION_MAJOR}.${OPENDM_VERSION_MINOR}.${OPENDM_VERSION_PATCH}" LANGUAGES C CXX)
+
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/version.hpp.in"
+    "${CMAKE_BINARY_DIR}/generated/opendm_version.hpp"
+    @ONLY
+)
+
+# Bundle CHANGELOG.md for offline "What's New" display
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md" OPENDM_CHANGELOG_CONTENT)
+else()
+    set(OPENDM_CHANGELOG_CONTENT "")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/generated/opendm_whats_new.hpp"
+"#pragma once\n\nnamespace opendm {\ninline constexpr const char* OPENDM_BUNDLED_CHANGELOG = R\"OPENDM_CL(${OPENDM_CHANGELOG_CONTENT})OPENDM_CL\";\n} // namespace opendm\n"
+)
 
 if(WIN32)
     enable_language(RC)
@@ -38,6 +79,7 @@ endif()
 
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_BINARY_DIR}/generated
     ${CURL_INCLUDE_DIRS}
     ${ZLIB_INCLUDE_DIRS}
 )
@@ -59,6 +101,8 @@ add_library(opendm_core STATIC
     src/core/batch_importer.cpp
     src/core/media_muxer.cpp
     src/core/dash_parser.cpp
+    src/core/hls_parser.cpp
+    src/core/update_checker.cpp
     src/core/youtube_engine.cpp
     src/core/post_download.cpp
     src/core/native_host_setup.cpp
@@ -91,6 +135,8 @@ if(WIN32)
         src/ui_win32/win32_progress_dialog.cpp
         src/ui_win32/win32_options_dialog.cpp
         src/ui_win32/win32_about_dialog.cpp
+        src/ui_win32/win32_update_dialog.cpp
+        src/ui_win32/win32_whats_new_dialog.cpp
         src/ui_win32/win32_properties_dialog.cpp
         src/ui_win32/win32_zip_preview_dialog.cpp
         src/ui_win32/win32_youtube_format_dialog.cpp
@@ -123,6 +169,8 @@ else()
         src/ui/download_info_dialog.cpp
         src/ui/options_dialog.cpp
         src/ui/about_dialog.cpp
+        src/ui/update_dialog.cpp
+        src/ui/whats_new_dialog.cpp
         src/ui/progress_dialog.cpp
         src/ui/download_complete_dialog.cpp
         src/ui/properties_dialog.cpp
@@ -196,6 +244,22 @@ target_link_libraries(test_dash_parser PRIVATE
 )
 add_test(NAME DashParserTest COMMAND test_dash_parser)
 
+add_executable(test_hls_parser
+    tests/test_hls_parser.cpp
+)
+target_link_libraries(test_hls_parser PRIVATE
+    opendm_core
+)
+add_test(NAME HlsParserTest COMMAND test_hls_parser)
+
+add_executable(test_update_checker
+    tests/test_update_checker.cpp
+)
+target_link_libraries(test_update_checker PRIVATE
+    opendm_core
+)
+add_test(NAME UpdateCheckerTest COMMAND test_update_checker)
+
 add_executable(test_session_pause
     tests/test_session_pause.cpp
 )
@@ -232,6 +296,8 @@ if(WIN32)
         src/ui_win32/win32_progress_dialog.cpp
         src/ui_win32/win32_options_dialog.cpp
         src/ui_win32/win32_about_dialog.cpp
+        src/ui_win32/win32_update_dialog.cpp
+        src/ui_win32/win32_whats_new_dialog.cpp
         src/ui_win32/win32_properties_dialog.cpp
         src/ui_win32/win32_zip_preview_dialog.cpp
         src/ui_win32/win32_youtube_format_dialog.cpp
@@ -255,7 +321,7 @@ endif()
 add_test(NAME CompletionDialogTest COMMAND test_completion_dialog)
 
 # Ensure assertions remain enabled in test suites across all build types
-foreach(test_tgt test_chunk_manager test_zip_previewer test_media_muxer test_integration test_dash_parser test_session_pause test_youtube_engine test_youtube_playlist test_completion_dialog)
+foreach(test_tgt test_chunk_manager test_zip_previewer test_media_muxer test_integration test_dash_parser test_hls_parser test_update_checker test_session_pause test_youtube_engine test_youtube_playlist test_completion_dialog)
     target_compile_options(${test_tgt} PRIVATE -UNDEBUG)
     if(WIN32)
         target_link_libraries(${test_tgt} PRIVATE ws2_32 shlwapi)
@@ -271,6 +337,7 @@ if(NOT WIN32)
     install(DIRECTORY data/icons/hicolor/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor)
     install(FILES data/opendm.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES data/io.github.opendm.OpenDM.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+    install(FILES CHANGELOG.md DESTINATION ${CMAKE_INSTALL_DATADIR}/opendm)
     install(DIRECTORY data/ui_assets/ DESTINATION ${CMAKE_INSTALL_DATADIR}/opendm/ui_assets)
     install(FILES src/ui/style.css DESTINATION ${CMAKE_INSTALL_DATADIR}/opendm)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/dist/opendm_extension.xpi")
@@ -309,10 +376,10 @@ if(NOT WIN32)
     set(CPACK_PACKAGE_NAME "opendm")
     set(CPACK_PACKAGE_VENDOR "OpenDM Development Team")
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "High-speed dynamic multipart download manager (IDM Architecture)")
-    set(CPACK_PACKAGE_VERSION_MAJOR 1)
-    set(CPACK_PACKAGE_VERSION_MINOR 0)
-    set(CPACK_PACKAGE_VERSION_PATCH 0)
-    set(CPACK_PACKAGE_VERSION "1.0.0")
+    set(CPACK_PACKAGE_VERSION_MAJOR ${OPENDM_VERSION_MAJOR})
+    set(CPACK_PACKAGE_VERSION_MINOR ${OPENDM_VERSION_MINOR})
+    set(CPACK_PACKAGE_VERSION_PATCH ${OPENDM_VERSION_PATCH})
+    set(CPACK_PACKAGE_VERSION "${OPENDM_VERSION_STR}")
     set(CPACK_PACKAGE_CONTACT "OpenDM Development Team <contact@opendm.org>")
     set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/nadermkhan/opendm")
     set(CPACK_GENERATOR "DEB")

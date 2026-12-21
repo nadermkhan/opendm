@@ -1,4 +1,5 @@
 #include "cli_parser.hpp"
+#include "opendm_version.hpp"
 #include <iostream>
 #include <cstring>
 #include <cstdlib>
@@ -67,6 +68,9 @@ CliOptions CliParser::parse(int argc, char* argv[]) {
         } else if (arg == "--about" || arg == "--show-about" || arg == "--appreciation" || arg == "--show-appreciation") {
             opts.show_about = true;
             opts.show_appreciation = true;
+        } else if (arg == "--check-update") {
+            opts.check_update = true;
+            opts.show_gui = false;
         } else if (arg == "-h" || arg == "--help" || arg == "/?") {
             opts.show_help = true;
         } else if (arg == "-v" || arg == "--version") {
@@ -105,6 +109,7 @@ void CliParser::print_help(const char* program_name) {
               << "  -i, --import <FILE>      Import batch download list (.ef2 or text file)\n"
               << "  --daemon                 Run in background listening for IPC requests\n"
               << "  --register-native-host   Register Chrome/Edge/Brave/Firefox native host manifests\n"
+              << "  --check-update           Check GitHub Releases for a newer version\n"
               << "  --no-gui                 Run in headless command-line mode\n"
               << "  -h, --help               Show this help message\n"
               << "  -v, --version            Display version information\n\n"
@@ -116,11 +121,15 @@ void CliParser::print_help(const char* program_name) {
 }
 
 void CliParser::print_version() {
+    std::string commit = OPENDM_BUILD_COMMIT;
+    std::string suffix = commit.empty() ? "" : (" [" + commit + "]");
 #ifdef _WIN32
-    std::cout << "OpenDM 1.0.0 (Windows x86_64, Win32 Common Controls v6 & DPI v2, libcurl)\n"
+    std::cout << "OpenDM " << OPENDM_VERSION_STR << suffix
+              << " (Windows x86_64, Win32 Common Controls v6 & DPI v2, libcurl)\n"
               << "Engine: IDM 6.43.15 Algorithm Reimplementation\n";
 #else
-    std::cout << "OpenDM 1.0.0 (Linux x86_64, GTK4, libcurl)\n"
+    std::cout << "OpenDM " << OPENDM_VERSION_STR << suffix
+              << " (Linux x86_64, GTK4, libcurl)\n"
               << "Engine: IDM 6.43.15 Algorithm Reimplementation\n";
 #endif
 }

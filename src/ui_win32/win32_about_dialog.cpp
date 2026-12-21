@@ -1,8 +1,11 @@
 #include "win32_about_dialog.hpp"
+#include "win32_update_dialog.hpp"
+#include "win32_whats_new_dialog.hpp"
 #include "win32_dialogs_common.hpp"
 #include "dpi_helper.hpp"
 #include "win32_assets.hpp"
 #include "resource.h"
+#include "opendm_version.hpp"
 #include "../core/win32_unicode.hpp"
 #include <shellapi.h>
 #include <gdiplus.h>
@@ -37,6 +40,14 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             int id = LOWORD(wParam);
             if (id == 501) { // GitHub link
                 ShellExecuteW(hwnd, L"open", L"https://github.com/nadermkhan/", nullptr, nullptr, SW_SHOWNORMAL);
+                return 0;
+            }
+            if (id == 502) { // Check for Updates
+                Win32UpdateDialog::show(hwnd, std::nullopt, true);
+                return 0;
+            }
+            if (id == 503) { // What's New
+                Win32WhatsNewDialog::show(hwnd);
                 return 0;
             }
             if (id == IDOK || id == IDCANCEL) {
@@ -113,7 +124,10 @@ void Win32AboutDialog::show(HWND parent) {
     int text_w = dlg_w - text_x - margin_x - DpiHelper::scale(16, dpi);
 
     // App Title
-    HWND hTitle = CreateWindowExW(0, L"STATIC", L"OpenDM 1.0.0",
+    std::wstring title_w = sys::utf8_to_wide(
+        std::string("OpenDM ") + OPENDM_VERSION_STR +
+        (OPENDM_BUILD_COMMIT[0] != '\0' ? (" [" + std::string(OPENDM_BUILD_COMMIT) + "]") : ""));
+    HWND hTitle = CreateWindowExW(0, L"STATIC", title_w.c_str(),
         WS_CHILD | WS_VISIBLE,
         text_x, DpiHelper::scale(22, dpi), text_w, DpiHelper::scale(26, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -131,16 +145,28 @@ void Win32AboutDialog::show(HWND parent) {
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(hDesc, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
-    // GitHub Button & OK Button
-    int btn_w = DpiHelper::scale(95, dpi);
+    // GitHub / Update / What's New / OK Buttons
+    int btn_w = DpiHelper::scale(80, dpi);
     int btn_h = DpiHelper::scale(26, dpi);
     int btn_y = DpiHelper::scale(165, dpi);
 
     HWND hBtnGithub = CreateWindowExW(0, L"BUTTON", L"GitHub...",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-        text_x, btn_y, btn_w, btn_h,
+        margin_x, btn_y, btn_w, btn_h,
         hwnd, (HMENU)501, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(hBtnGithub, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+
+    HWND hBtnUpdate = CreateWindowExW(0, L"BUTTON", L"Updates...",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        margin_x + btn_w + DpiHelper::scale(6, dpi), btn_y, btn_w, btn_h,
+        hwnd, (HMENU)502, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hBtnUpdate, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+
+    HWND hBtnWhatsNew = CreateWindowExW(0, L"BUTTON", L"What's New",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        margin_x + (btn_w + DpiHelper::scale(6, dpi)) * 2, btn_y, DpiHelper::scale(88, dpi), btn_h,
+        hwnd, (HMENU)503, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hBtnWhatsNew, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
     HWND hBtnOk = CreateWindowExW(0, L"BUTTON", L"OK",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
@@ -205,7 +231,10 @@ bool Win32AboutDialog::save_snapshot(HWND parent, const std::string& filename) {
     int text_x = margin_x + icon_sz + DpiHelper::scale(16, dpi);
     int text_w = dlg_w - text_x - margin_x - DpiHelper::scale(16, dpi);
 
-    HWND hTitle = CreateWindowExW(0, L"STATIC", L"OpenDM 1.0.0",
+    std::wstring title_w = sys::utf8_to_wide(
+        std::string("OpenDM ") + OPENDM_VERSION_STR +
+        (OPENDM_BUILD_COMMIT[0] != '\0' ? (" [" + std::string(OPENDM_BUILD_COMMIT) + "]") : ""));
+    HWND hTitle = CreateWindowExW(0, L"STATIC", title_w.c_str(),
         WS_CHILD | WS_VISIBLE,
         text_x, DpiHelper::scale(22, dpi), text_w, DpiHelper::scale(26, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);

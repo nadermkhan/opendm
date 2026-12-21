@@ -46,6 +46,11 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-21">
+      <description>
+        <p>OpenDM 1.1.0 release. See CHANGELOG.md for details.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-10-29">
       <description>
         <p>Initial release of OpenDM featuring dynamic multipart acceleration, 4K multi-client stream aggregation, and authentic IDM browser extension integration.</p>

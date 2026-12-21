@@ -653,6 +653,60 @@ bool QueueManager::is_use_category_subfolders() const {
     return use_category_subfolders_.load(std::memory_order_relaxed);
 }
 
+void QueueManager::set_check_updates_on_startup(bool enable) {
+    check_updates_on_startup_.store(enable, std::memory_order_relaxed);
+}
+
+bool QueueManager::is_check_updates_on_startup() const {
+    return check_updates_on_startup_.load(std::memory_order_relaxed);
+}
+
+void QueueManager::set_include_prereleases(bool enable) {
+    include_prereleases_.store(enable, std::memory_order_relaxed);
+}
+
+bool QueueManager::is_include_prereleases() const {
+    return include_prereleases_.load(std::memory_order_relaxed);
+}
+
+void QueueManager::set_last_update_check_epoch(int64_t epoch) {
+    last_update_check_epoch_.store(epoch, std::memory_order_relaxed);
+}
+
+int64_t QueueManager::get_last_update_check_epoch() const {
+    return last_update_check_epoch_.load(std::memory_order_relaxed);
+}
+
+void QueueManager::set_skipped_version(const std::string& ver) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    skipped_version_ = ver;
+}
+
+std::string QueueManager::get_skipped_version() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return skipped_version_;
+}
+
+void QueueManager::set_last_seen_version(const std::string& ver) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    last_seen_version_ = ver;
+}
+
+std::string QueueManager::get_last_seen_version() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return last_seen_version_;
+}
+
+void QueueManager::set_update_etag(const std::string& etag) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    update_etag_ = etag;
+}
+
+std::string QueueManager::get_update_etag() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return update_etag_;
+}
+
 const char* QueueManager::default_intercept_extensions() {
     return kDefaultInterceptExtensions;
 }
@@ -967,6 +1021,9 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
     uint64_t gl_bps = 0;
     std::string save_dir;
     std::string intercept_exts;
+    std::string skipped_ver;
+    std::string last_seen_ver;
+    std::string update_etag;
     std::vector<std::shared_ptr<DownloadQueue>> queues_copy;
 
     {
@@ -976,6 +1033,9 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
         gl_bps = global_limit_bytes_per_sec_;
         save_dir = default_save_dir_;
         intercept_exts = intercept_extensions_;
+        skipped_ver = skipped_version_;
+        last_seen_ver = last_seen_version_;
+        update_etag = update_etag_;
         queues_copy = queues_;
     }
 
@@ -1016,6 +1076,12 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"monitor_clipboard", monitor_clipboard_.load(std::memory_order_relaxed)},
             {"show_categories_sidebar", show_categories_sidebar_.load(std::memory_order_relaxed)},
             {"use_category_subfolders", use_category_subfolders_.load(std::memory_order_relaxed)},
+            {"check_updates_on_startup", check_updates_on_startup_.load(std::memory_order_relaxed)},
+            {"include_prereleases", include_prereleases_.load(std::memory_order_relaxed)},
+            {"last_update_check_epoch", last_update_check_epoch_.load(std::memory_order_relaxed)},
+            {"skipped_version", skipped_ver},
+            {"last_seen_version", last_seen_ver},
+            {"update_etag", update_etag},
             {"intercept_extensions", intercept_exts},
             {"scheduler", {
                 {"enabled", sched.enabled},
@@ -1114,6 +1180,12 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         bool monitor_clip = s.value("monitor_clipboard", true);
         bool show_sidebar = s.value("show_categories_sidebar", true);
         bool use_cat_folders = s.value("use_category_subfolders", true);
+        bool check_updates = s.value("check_updates_on_startup", true);
+        bool include_pre = s.value("include_prereleases", false);
+        int64_t last_upd_epoch = s.value("last_update_check_epoch", int64_t{0});
+        std::string skipped_ver = s.value("skipped_version", std::string{});
+        std::string last_seen_ver = s.value("last_seen_version", std::string{});
+        std::string upd_etag = s.value("update_etag", std::string{});
 
         if (main_queue_) main_queue_->set_max_concurrent(mconc);
         enable_global_speed_limit(gl_en);
@@ -1127,6 +1199,12 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         set_monitor_clipboard(monitor_clip);
         set_show_categories_sidebar(show_sidebar);
         set_use_category_subfolders(use_cat_folders);
+        set_check_updates_on_startup(check_updates);
+        set_include_prereleases(include_pre);
+        set_last_update_check_epoch(last_upd_epoch);
+        set_skipped_version(skipped_ver);
+        set_last_seen_version(last_seen_ver);
+        set_update_etag(upd_etag);
         if (s.contains("intercept_extensions") && s["intercept_extensions"].is_string()) {
             set_intercept_extensions(s["intercept_extensions"].get<std::string>());
         }

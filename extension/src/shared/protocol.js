@@ -53,8 +53,9 @@ export function buildInterceptDownload({
   noPrompt = false,
   preferSingleVideo = false,
   path = "",
+  headers = null,
 }) {
-  return {
+  const out = {
     action: isUserAction ? "download" : "intercept_download",
     url,
     audio_url: audioUrl || "",
@@ -75,6 +76,10 @@ export function buildInterceptDownload({
     prefer_single_video: Boolean(preferSingleVideo),
     path: path || "",
   };
+  if (headers && typeof headers === "object" && Object.keys(headers).length > 0) {
+    out.headers = headers;
+  }
+  return out;
 }
 
 export function buildDownloadBatch({ items = [], referer = "", userAgent = "", path = "", addOnly = false }) {

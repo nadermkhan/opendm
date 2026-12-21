@@ -10,8 +10,10 @@ import { buildAllExtensions } from "../extension/scripts/build.mjs";
 import {
   DEFAULT_SETTINGS,
   classifyMediaResponse,
+  decodeMetaEfgParam,
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
+  filterCapturedHeaders,
   isYouTubeAlgorithmicMixId,
   isYouTubePlaylistUrl,
   isYouTubePrivateAccountListId,
@@ -20,6 +22,9 @@ import {
   parseContentDisposition,
   selectPreferredDownloadUrl,
   shouldInterceptDownload,
+  shouldProbeManifestSignature,
+  sniffManifestSignature,
+  stripByteRangeParams,
 } from "../extension/src/shared/filter_rules.js";
 import { buildInterceptDownload, buildPromptYouTubePlaylist } from "../extension/src/shared/protocol.js";
 
@@ -408,4 +413,118 @@ test("Issue #10: signed GitHub redirect preservation, VTT subtitles, and streami
     }).intercept,
     false
   );
+});
+
+test("Report features: header allow-list, Meta efg/range cleanup, magic-byte sniffing, and site scrapers", async () => {
+  // 1. Header allow-list keeps Origin/Referer/Authorization/X-*/Sec-Fetch-* and drops Host
+  const filtered = filterCapturedHeaders([
+    { name: "Origin", value: "https://player.example.com" },
+    { name: "Referer", value: "https://player.example.com/embed/1" },
+    { name: "Authorization", value: "Bearer abc" },
+    { name: "X-Custom-Token", value: "xyz" },
+    { name: "Sec-Fetch-Mode", value: "cors" },
+    { name: "Host", value: "cdn.example.com" },
+  ]);
+  assert.equal(filtered.Origin, "https://player.example.com");
+  assert.equal(filtered.Authorization, "Bearer abc");
+  assert.equal(filtered["X-Custom-Token"], "xyz");
+  assert.equal(filtered["Sec-Fetch-Mode"], "cors");
+  assert.equal(filtered.Host, undefined);
+
+  // 2. Meta fbcdn efg decoder + bytestart/byteend stripping
+  const efgB64 = Buffer.from(
+    JSON.stringify({ vencode_tag: "dash_vp9-basic-gen2_1080p", bitrate: 2400000, duration_s: 65 })
+  ).toString("base64url");
+  const fbUrl = `https://video.fxxx.fbcdn.net/v/t42.1790-2/sample.mp4?efg=${efgB64}&bytestart=0&byteend=99999`;
+  const efg = decodeMetaEfgParam(fbUrl);
+  assert(efg && efg.quality === "1080p" && efg.duration === 65 && efg.isAudioOnly === false);
+  const cleanedFbUrl = stripByteRangeParams(fbUrl);
+  assert(!cleanedFbUrl.includes("bytestart=") && !cleanedFbUrl.includes("byteend="));
+  const classifiedFb = classifyMediaResponse({ url: fbUrl, contentType: "video/mp4", contentLength: 500000 });
+  assert(classifiedFb && classifiedFb.quality === "1080p" && !classifiedFb.url.includes("bytestart="));
+
+  // 3. Magic-byte sniffing for extension-less HLS / DASH / VTT / SRT
+  assert.equal(sniffManifestSignature("#EXTM3U\n#EXT-X-TARGETDURATION:6\n")?.streamType, "hls");
+  assert.equal(
+    sniffManifestSignature('<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period/></MPD>')?.streamType,
+    "dash"
+  );
+  assert.equal(sniffManifestSignature("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello")?.streamType, "subtitle");
+  assert.equal(
+    sniffManifestSignature("1\n00:00:01,000 --> 00:00:03,000\nHello\n")?.ext,
+    "srt"
+  );
+  assert.equal(
+    shouldProbeManifestSignature({ url: "https://cdn.example.com/hls/abc123", contentType: "text/plain" }),
+    true
+  );
+  assert.equal(
+    shouldProbeManifestSignature({ url: "https://cdn.example.com/app.js", contentType: "application/javascript" }),
+    false
+  );
+
+  // 4. Native messaging protocol forwards custom headers map
+  const msg = buildInterceptDownload({
+    url: "https://cdn.example.com/master.m3u8",
+    headers: { Origin: "https://site.example.com", "X-Token": "123" },
+  });
+  assert.equal(msg.headers.Origin, "https://site.example.com");
+  assert.equal(msg.headers["X-Token"], "123");
+
+  // 5. Verify Meta scraper and site extractors exist & parse embedded payloads cleanly
+  const vm = await import("node:vm");
+  const loadContentScript = (relPath, href, hostname) => {
+    const mod = { exports: {} };
+    const ctx = {
+      module: mod,
+      exports: mod.exports,
+      URL,
+      setTimeout: () => ({ unref: () => {} }),
+      setInterval: () => ({ unref: () => {} }),
+      document: {
+        title: "Test Clip",
+        addEventListener: () => {},
+        querySelectorAll: () => [],
+        getElementById: () => null,
+      },
+      window: { location: { href, hostname }, addEventListener: () => {} },
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(fs.readFileSync(path.join(repoRoot, relPath), "utf8"), ctx);
+    return mod.exports;
+  };
+
+  const metaMod = loadContentScript(
+    "extension/src/content/meta_scraper.js",
+    "https://www.facebook.com/watch/?v=123",
+    "www.facebook.com"
+  );
+  const metaHtml =
+    '<script type="application/json">{"data":{"playable_url_quality_hd":"https:\\/\\/video.fxxx.fbcdn.net\\/v\\/hd.mp4?bytestart=0&byteend=100","hls_playlist_url":"https:\\/\\/video.fxxx.fbcdn.net\\/v\\/master.m3u8"}}</script>';
+  const metaItems = metaMod.extractFromHtmlText(metaHtml);
+  assert(metaItems.some((i) => i.url === "https://video.fxxx.fbcdn.net/v/hd.mp4" && i.quality === "HD"));
+  assert(metaItems.some((i) => i.streamType === "hls" && i.ext === "m3u8"));
+
+  const extMod = loadContentScript(
+    "extension/src/content/site_extractors.js",
+    "https://www.tiktok.com/@u/video/1",
+    "www.tiktok.com"
+  );
+  const ttItems = extMod.extractTikTokItems({
+    __DEFAULT_SCOPE__: {
+      "webapp.video-detail": {
+        itemInfo: {
+          itemStruct: {
+            desc: "Sample TT",
+            video: {
+              bitrateInfo: [
+                { GearName: "1080p", PlayAddr: { Height: 1080, UrlList: ["https://v16.tiktokcdn.com/video/1080.mp4"] } },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+  assert(ttItems.length === 1 && ttItems[0].quality === "1080p");
 });

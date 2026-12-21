@@ -20,6 +20,7 @@ const HEADER_TTL_MS = 30_000;
 let cachedSettings = { ...DEFAULT_SETTINGS };
 let tabMediaMap = new Map(); // tabId (number) -> Map<url, mediaItem>
 let headerMetaMap = new Map(); // url -> { ...meta, ts }
+let requestHeadersById = new Map(); // requestId -> { headers, ts }
 const bypassUrlExpiry = new Map(); // url -> expiryTs
 
 let hydrationPromise = null;
@@ -184,6 +185,34 @@ export async function clearTabMedia(tabId) {
     await persistTabMedia();
     await updateBadge(tabId);
   }
+}
+
+export function recordRequestHeadersById(requestId, headersObj) {
+  if (!requestId || !headersObj || typeof headersObj !== "object") return;
+  const existing = requestHeadersById.get(requestId)?.headers || {};
+  requestHeadersById.set(requestId, {
+    headers: { ...existing, ...headersObj },
+    ts: Date.now(),
+  });
+  if (requestHeadersById.size > 300) {
+    const firstKey = requestHeadersById.keys().next().value;
+    if (firstKey) requestHeadersById.delete(firstKey);
+  }
+}
+
+export function getRequestHeadersById(requestId) {
+  if (!requestId) return null;
+  const entry = requestHeadersById.get(requestId);
+  if (!entry) return null;
+  if (Date.now() - (entry.ts || 0) > HEADER_TTL_MS) {
+    requestHeadersById.delete(requestId);
+    return null;
+  }
+  return entry.headers;
+}
+
+export function deleteRequestHeadersById(requestId) {
+  if (requestId) requestHeadersById.delete(requestId);
 }
 
 export function recordHeaderMeta(url, meta) {

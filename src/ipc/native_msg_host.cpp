@@ -1,4 +1,5 @@
 #include "ipc_server.hpp"
+#include "opendm_version.hpp"
 #include "../core/win32_unicode.hpp"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -399,7 +400,7 @@ int main(int argc, char* argv[]) {
             const bool running = opendm::ping_running_app(false);
             opendm::write_native_raw_json(opendm::json({
                 {"status", "ok"},
-                {"host_version", "1.0.0"},
+                {"host_version", OPENDM_VERSION_STR},
                 {"app_running", running}
             }).dump());
             continue;

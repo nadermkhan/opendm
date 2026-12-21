@@ -35,3 +35,5 @@
 
 #define IDM_HELP_ABOUT                  1041
 #define IDM_HELP_GITHUB                 1042
+#define IDM_HELP_CHECK_UPDATE           1043
+#define IDM_HELP_WHATS_NEW              1044

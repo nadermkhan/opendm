@@ -4,6 +4,7 @@
 #include <thread>
 #include <atomic>
 #include <functional>
+#include <map>
 #include <memory>
 #include <vector>
 #include <mutex>
@@ -32,6 +33,7 @@ struct DownloadPromptInfo {
     std::string cookies;
     std::string user_agent;
     std::string post_data;
+    std::map<std::string, std::string> extra_headers;
     std::string username;
     std::string password;
     bool is_archive{false};
@@ -91,6 +93,7 @@ private:
         std::string page_title;
         std::string cookies;
         std::string user_agent;
+        std::map<std::string, std::string> extra_headers;
         std::string resp_headers;
         std::string content_type;
         int status_code{0};

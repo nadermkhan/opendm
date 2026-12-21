@@ -27,6 +27,24 @@ function renderHostStatus(hostStatus) {
   const launchBtn = el("btn-launch");
 
   dot.className = "dot";
+  const verEl = el("version-info");
+  const extVersion = ext?.runtime?.getManifest?.()?.version || "";
+  const hostVersion = hostStatus?.host_version || "";
+  if (verEl) {
+    const majorMinor = (v) => String(v || "").replace(/^v/i, "").split(".").slice(0, 2).join(".");
+    if (extVersion && hostVersion) {
+      const mismatch = majorMinor(extVersion) !== majorMinor(hostVersion);
+      verEl.textContent = mismatch
+        ? `Ext v${extVersion} / Host v${hostVersion} (version mismatch — update recommended)`
+        : `Ext v${extVersion} • Host v${hostVersion}`;
+      verEl.classList.remove("hidden");
+    } else if (extVersion) {
+      verEl.textContent = `Ext v${extVersion}`;
+      verEl.classList.remove("hidden");
+    } else {
+      verEl.classList.add("hidden");
+    }
+  }
   if (hostStatus?.connected) {
     if (hostStatus.app_running) {
       dot.classList.add("dot-ok");
@@ -151,6 +169,7 @@ async function dispatchDownload(item) {
     pageUrl: currentState?.tabUrl || "",
     pageTitle: currentState?.pageTitle || "",
     referer: item.referer || currentState?.tabUrl || "",
+    ...(item.headers && typeof item.headers === "object" ? { headers: item.headers } : {}),
     preferSingleVideo: Boolean(currentState?.isYouTube && !item.isPlaylist),
   });
   showFeedback(resp?.status === "error" ? resp.message || "Transfer failed" : "Sent to OpenDM");
@@ -284,18 +303,23 @@ function renderMediaList(items, isYouTube) {
     const isAudio = !isSubtitle && Boolean(item.isAudio || item.is_audio);
     const defaultExt = isSubtitle ? "VTT" : isAudio ? "MP3" : "MP4";
     const extUpper = (item.ext || defaultExt).toUpperCase();
+    const isDash = item.streamType === "dash" || extUpper === "MPD";
+    const isHls = item.streamType === "hls" || extUpper === "M3U8";
     const label =
       item.label ||
       item.filename ||
-      `${extUpper} ${isSubtitle ? "Subtitle" : isAudio ? "Audio" : "Stream"}`;
+      `${isDash ? "DASH" : isHls ? "HLS" : extUpper} ${isSubtitle ? "Subtitle" : isAudio ? "Audio" : "Stream"}`;
     const sizeText = item.size_str || formatBytes(item.size);
+    const pills = [];
+    if (item.quality) pills.push({ text: String(item.quality) });
+    pills.push({ text: isDash ? "DASH" : isHls ? "HLS" : extUpper });
     const subtitle =
       [isSubtitle ? "Subtitle" : isAudio ? "Audio" : "", sizeText].filter(Boolean).join(" • ") ||
-      (isSubtitle ? "Subtitle track" : "Detected stream");
+      (isSubtitle ? "Subtitle track" : isDash || isHls ? "Adaptive stream" : "Detected stream");
     list.appendChild(
       createMediaRow({
         title: label,
-        pills: [{ text: extUpper }],
+        pills,
         subtitle,
         onDownload: () => dispatchDownload(item),
       })

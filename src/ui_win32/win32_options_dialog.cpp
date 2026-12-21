@@ -126,6 +126,8 @@ struct OptionsDialogState {
     HWND hChkShowComplete{nullptr};
     HWND hChkSkipStartDialog{nullptr};
     HWND hChkMinimizeToTray{nullptr};
+    HWND hChkAutoUpdate{nullptr};
+    HWND hChkIncludePrereleases{nullptr};
     HWND hComboFontScale{nullptr};
     HWND hBtnRegisterExt{nullptr};
     HWND hLblExtStatus{nullptr};
@@ -298,6 +300,14 @@ LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     bool min_tray = (SendMessageW(state->hChkMinimizeToTray, BM_GETCHECK, 0, 0) == BST_CHECKED);
                     QueueManager::instance().set_minimize_to_tray(min_tray);
                 }
+                if (state->hChkAutoUpdate) {
+                    bool auto_upd = (SendMessageW(state->hChkAutoUpdate, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    QueueManager::instance().set_check_updates_on_startup(auto_upd);
+                }
+                if (state->hChkIncludePrereleases) {
+                    bool inc_pre = (SendMessageW(state->hChkIncludePrereleases, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    QueueManager::instance().set_include_prereleases(inc_pre);
+                }
                 if (state->hComboFontScale) {
                     int sel = static_cast<int>(SendMessageW(state->hComboFontScale, CB_GETCURSEL, 0, 0));
                     int scale_vals[] = {100, 115, 130, 145, 160, 175};
@@ -396,7 +406,7 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
     }
 
     int dlg_w = DpiHelper::scale(520, dpi);
-    int dlg_h = DpiHelper::scale(428, dpi);
+    int dlg_h = DpiHelper::scale(456, dpi);
 
     int x = 0, y = 0;
     compute_centered_pos(parent, dlg_w, dlg_h, x, y);
@@ -411,7 +421,7 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
 
     int margin_x = DpiHelper::scale(12, dpi);
     int tab_w = dlg_w - margin_x * 2 - DpiHelper::scale(16, dpi);
-    int tab_h = DpiHelper::scale(318, dpi);
+    int tab_h = DpiHelper::scale(346, dpi);
 
     state.hTab = CreateWindowExW(
         0, WC_TABCONTROLW, L"",
@@ -530,10 +540,30 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
         ? L"Status: Registered for Chromium & Firefox browsers."
         : L"Status: Not registered yet. Click above to enable browser integration.";
     state.hLblExtStatus = CreateWindowExW(0, L"STATIC", ext_status,
-        WS_CHILD, page_x, page_y + DpiHelper::scale(214, dpi), page_w, DpiHelper::scale(36, dpi),
+        WS_CHILD, page_x, page_y + DpiHelper::scale(214, dpi), page_w, DpiHelper::scale(30, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hLblExtStatus, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     state.tab_controls[0].push_back(state.hLblExtStatus);
+
+    state.hChkAutoUpdate = CreateWindowExW(0, L"BUTTON", L"Automatically check for updates on startup",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y + DpiHelper::scale(246, dpi),
+        page_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkAutoUpdate, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    if (QueueManager::instance().is_check_updates_on_startup()) {
+        SendMessageW(state.hChkAutoUpdate, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[0].push_back(state.hChkAutoUpdate);
+
+    state.hChkIncludePrereleases = CreateWindowExW(0, L"BUTTON", L"Include pre-release versions (beta / RC)",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y + DpiHelper::scale(272, dpi),
+        page_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkIncludePrereleases, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    if (QueueManager::instance().is_include_prereleases()) {
+        SendMessageW(state.hChkIncludePrereleases, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[0].push_back(state.hChkIncludePrereleases);
 
     // Tab 1: Connection
     HWND hLblConns = CreateWindowExW(0, L"STATIC", L"Max concurrent connections per download:",
