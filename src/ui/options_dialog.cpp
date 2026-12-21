@@ -461,7 +461,10 @@ GtkWidget* OptionsDialog::build_scheduler_tab() {
     gtk_widget_set_margin_top(vbox, 14);
     gtk_widget_set_margin_bottom(vbox, 14);
 
+    SchedulerConfig sched = QueueManager::instance().get_main_queue().get_scheduler();
+
     chk_sched_enabled_ = gtk_check_button_new_with_label("Enable download queue scheduler");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(chk_sched_enabled_), sched.enabled ? TRUE : FALSE);
     gtk_box_append(GTK_BOX(vbox), chk_sched_enabled_);
 
     GtkWidget* grid = gtk_grid_new();
@@ -479,6 +482,7 @@ GtkWidget* OptionsDialog::build_scheduler_tab() {
     gtk_grid_attach(GTK_GRID(grid), spin_max_active_, 1, 0, 1, 1);
 
     chk_sched_turn_off_ = gtk_check_button_new_with_label("Turn off computer when downloads finish");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(chk_sched_turn_off_), sched.shutdown_on_completion ? TRUE : FALSE);
     gtk_box_append(GTK_BOX(vbox), chk_sched_turn_off_);
 
     return vbox;
@@ -529,6 +533,14 @@ void OptionsDialog::on_save_clicked() {
     if (max_active > 0) {
         QueueManager::instance().get_main_queue().set_max_concurrent(static_cast<size_t>(max_active));
     }
+    SchedulerConfig sched = QueueManager::instance().get_main_queue().get_scheduler();
+    if (chk_sched_enabled_) {
+        sched.enabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_sched_enabled_));
+    }
+    if (chk_sched_turn_off_) {
+        sched.shutdown_on_completion = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_sched_turn_off_));
+    }
+    QueueManager::instance().get_main_queue().set_scheduler(sched);
     QueueManager::instance().save_to_file();
 }
 

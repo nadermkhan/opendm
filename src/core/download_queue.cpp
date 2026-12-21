@@ -866,6 +866,7 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
     }
 
     size_t max_conc = main_queue_ ? main_queue_->get_max_concurrent() : 2;
+    SchedulerConfig sched = main_queue_ ? main_queue_->get_scheduler() : SchedulerConfig{};
 
     // Serialize all sessions OUTSIDE mutex_ so slow JSON/disk work does not stall the UI
     nlohmann::json queues_arr = nlohmann::json::array();
@@ -898,7 +899,16 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"ui_font_scale_percent", ui_font_scale_percent_.load(std::memory_order_relaxed)},
             {"minimize_to_tray", minimize_to_tray_.load(std::memory_order_relaxed)},
             {"launch_on_startup", launch_on_startup_.load(std::memory_order_relaxed)},
-            {"monitor_clipboard", monitor_clipboard_.load(std::memory_order_relaxed)}
+            {"monitor_clipboard", monitor_clipboard_.load(std::memory_order_relaxed)},
+            {"scheduler", {
+                {"enabled", sched.enabled},
+                {"start_hour", sched.start_hour},
+                {"start_minute", sched.start_minute},
+                {"stop_hour", sched.stop_hour},
+                {"stop_minute", sched.stop_minute},
+                {"shutdown_on_completion", sched.shutdown_on_completion},
+                {"post_download_command", sched.post_download_command}
+            }}
         }},
         {"queues", std::move(queues_arr)}
     };
@@ -996,6 +1006,19 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         set_minimize_to_tray(min_tray);
         set_launch_on_startup(launch_startup);
         set_monitor_clipboard(monitor_clip);
+
+        if (main_queue_ && s.contains("scheduler") && s["scheduler"].is_object()) {
+            const auto& scj = s["scheduler"];
+            SchedulerConfig sc;
+            sc.enabled = scj.value("enabled", false);
+            sc.start_hour = std::clamp(scj.value("start_hour", -1), -1, 23);
+            sc.start_minute = std::clamp(scj.value("start_minute", -1), -1, 59);
+            sc.stop_hour = std::clamp(scj.value("stop_hour", -1), -1, 23);
+            sc.stop_minute = std::clamp(scj.value("stop_minute", -1), -1, 59);
+            sc.shutdown_on_completion = scj.value("shutdown_on_completion", false);
+            sc.post_download_command = scj.value("post_download_command", std::string{});
+            main_queue_->set_scheduler(sc);
+        }
     }
     default_max_connections_.store(std::clamp<size_t>(dmc, 1, 32), std::memory_order_relaxed);
 

@@ -1182,6 +1182,51 @@ int main(int argc, char* argv[]) {
         std::cout << "  [PASS] Startup & clipboard monitoring preferences persistence verified." << std::endl;
     }
 
+    // 26. Scheduler Config Persistence
+    std::cout << "[Test 26] Scheduler Config Persistence..." << std::endl;
+    {
+        fs::path cfg_dir = fs::temp_directory_path() / "opendm_scheduler_pref_test";
+        std::error_code ec;
+        fs::remove_all(cfg_dir, ec);
+        fs::create_directories(cfg_dir, ec);
+
+        auto& qm = opendm::QueueManager::instance();
+        const std::string prev_storage = qm.get_storage_path();
+        const opendm::SchedulerConfig prev_sched = qm.get_main_queue().get_scheduler();
+
+        opendm::SchedulerConfig cfg;
+        cfg.enabled = true;
+        cfg.start_hour = 2;
+        cfg.start_minute = 30;
+        cfg.stop_hour = 6;
+        cfg.stop_minute = 45;
+        cfg.shutdown_on_completion = true;
+        cfg.post_download_command = "echo done";
+
+        const std::string state_file = opendm::sys::path_to_utf8(cfg_dir / "downloads.json");
+        qm.clear_all();
+        qm.set_storage_path(state_file);
+        qm.get_main_queue().set_scheduler(cfg);
+        assert(qm.save_to_file(state_file));
+
+        qm.get_main_queue().set_scheduler(opendm::SchedulerConfig{});
+        assert(qm.load_from_file(state_file));
+        opendm::SchedulerConfig loaded = qm.get_main_queue().get_scheduler();
+        assert(loaded.enabled == true);
+        assert(loaded.start_hour == 2);
+        assert(loaded.start_minute == 30);
+        assert(loaded.stop_hour == 6);
+        assert(loaded.stop_minute == 45);
+        assert(loaded.shutdown_on_completion == true);
+        assert(loaded.post_download_command == "echo done");
+
+        qm.clear_all();
+        qm.set_storage_path(prev_storage);
+        qm.get_main_queue().set_scheduler(prev_sched);
+        fs::remove_all(cfg_dir, ec);
+        std::cout << "  [PASS] Scheduler config persistence verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }

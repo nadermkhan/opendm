@@ -142,7 +142,19 @@ struct OptionsDialogState {
     HWND hEditSaveDir{nullptr};
     HWND hBtnBrowse{nullptr};
 
-    std::vector<HWND> tab_controls[4];
+    // Scheduler tab controls
+    HWND hChkSchedEnabled{nullptr};
+    HWND hComboMaxConcurrent{nullptr};
+    HWND hChkSchedStart{nullptr};
+    HWND hEditStartHour{nullptr};
+    HWND hEditStartMin{nullptr};
+    HWND hChkSchedStop{nullptr};
+    HWND hEditStopHour{nullptr};
+    HWND hEditStopMin{nullptr};
+    HWND hChkSchedShutdown{nullptr};
+    HWND hEditSchedPostCmd{nullptr};
+
+    std::vector<HWND> tab_controls[5];
     int current_tab{0};
 
     HFONT hFont{nullptr};
@@ -151,8 +163,9 @@ struct OptionsDialogState {
 };
 
 void SwitchTab(OptionsDialogState* state, int tab) {
+    if (tab < 0 || tab >= 5) tab = 0;
     state->current_tab = tab;
-    for (int t = 0; t < 4; ++t) {
+    for (int t = 0; t < 5; ++t) {
         BOOL show = (t == tab);
         for (HWND h : state->tab_controls[t]) {
             ShowWindow(h, show ? SW_SHOW : SW_HIDE);
@@ -279,6 +292,50 @@ LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         DpiHelper::set_font_scale_percent(scale_vals[sel]);
                     }
                 }
+                if (state->hChkSchedEnabled) {
+                    SchedulerConfig cfg = QueueManager::instance().get_main_queue().get_scheduler();
+                    cfg.enabled = (SendMessageW(state->hChkSchedEnabled, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    if (state->hChkSchedStart &&
+                        SendMessageW(state->hChkSchedStart, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+                        wchar_t hb[8] = {0}, mb[8] = {0};
+                        GetWindowTextW(state->hEditStartHour, hb, 8);
+                        GetWindowTextW(state->hEditStartMin, mb, 8);
+                        int hh = _wtoi(hb);
+                        int mm = _wtoi(mb);
+                        cfg.start_hour = (hh < 0) ? 0 : (hh > 23 ? 23 : hh);
+                        cfg.start_minute = (mm < 0) ? 0 : (mm > 59 ? 59 : mm);
+                    } else {
+                        cfg.start_hour = -1;
+                        cfg.start_minute = -1;
+                    }
+                    if (state->hChkSchedStop &&
+                        SendMessageW(state->hChkSchedStop, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+                        wchar_t hb[8] = {0}, mb[8] = {0};
+                        GetWindowTextW(state->hEditStopHour, hb, 8);
+                        GetWindowTextW(state->hEditStopMin, mb, 8);
+                        int hh = _wtoi(hb);
+                        int mm = _wtoi(mb);
+                        cfg.stop_hour = (hh < 0) ? 0 : (hh > 23 ? 23 : hh);
+                        cfg.stop_minute = (mm < 0) ? 0 : (mm > 59 ? 59 : mm);
+                    } else {
+                        cfg.stop_hour = -1;
+                        cfg.stop_minute = -1;
+                    }
+                    if (state->hChkSchedShutdown) {
+                        cfg.shutdown_on_completion =
+                            (SendMessageW(state->hChkSchedShutdown, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    }
+                    if (state->hEditSchedPostCmd) {
+                        cfg.post_download_command = get_window_text_utf8(state->hEditSchedPostCmd);
+                    }
+                    QueueManager::instance().get_main_queue().set_scheduler(cfg);
+                }
+                if (state->hComboMaxConcurrent) {
+                    int sel = static_cast<int>(SendMessageW(state->hComboMaxConcurrent, CB_GETCURSEL, 0, 0));
+                    if (sel >= 0 && sel < 10) {
+                        QueueManager::instance().get_main_queue().set_max_concurrent(static_cast<size_t>(sel + 1));
+                    }
+                }
                 QueueManager::instance().save_to_file();
                 state->done = true;
                 DestroyWindow(hwnd);
@@ -359,6 +416,8 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
     TabCtrl_InsertItem(state.hTab, 2, &tie);
     tie.pszText = (LPWSTR)L"Save To";
     TabCtrl_InsertItem(state.hTab, 3, &tie);
+    tie.pszText = (LPWSTR)L"Scheduler";
+    TabCtrl_InsertItem(state.hTab, 4, &tie);
 
     int page_x = margin_x + DpiHelper::scale(16, dpi);
     int page_y = DpiHelper::scale(45, dpi);
@@ -540,7 +599,149 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
     SendMessageW(state.hBtnBrowse, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     state.tab_controls[3].push_back(state.hBtnBrowse);
 
+    // Tab 4: Scheduler
+    SchedulerConfig sched = QueueManager::instance().get_main_queue().get_scheduler();
+
+    state.hChkSchedEnabled = CreateWindowExW(0, L"BUTTON", L"Enable download queue scheduler",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y, page_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkSchedEnabled, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    if (sched.enabled) {
+        SendMessageW(state.hChkSchedEnabled, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[4].push_back(state.hChkSchedEnabled);
+
+    HWND hLblMaxConc = CreateWindowExW(0, L"STATIC", L"Maximum concurrent downloads:",
+        WS_CHILD, page_x, page_y + DpiHelper::scale(34, dpi), DpiHelper::scale(215, dpi), DpiHelper::scale(20, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hLblMaxConc, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    state.tab_controls[4].push_back(hLblMaxConc);
+
+    state.hComboMaxConcurrent = CreateWindowExW(0, L"COMBOBOX", L"",
+        WS_CHILD | CBS_DROPDOWNLIST | WS_TABSTOP,
+        page_x + DpiHelper::scale(220, dpi), page_y + DpiHelper::scale(31, dpi),
+        DpiHelper::scale(80, dpi), DpiHelper::scale(180, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hComboMaxConcurrent, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    size_t cur_mconc = QueueManager::instance().get_main_queue().get_max_concurrent();
+    int mconc_sel = 1; // default 2
+    for (int i = 1; i <= 10; ++i) {
+        std::wstring lbl = std::to_wstring(i);
+        SendMessageW(state.hComboMaxConcurrent, CB_ADDSTRING, 0, (LPARAM)lbl.c_str());
+        if (static_cast<size_t>(i) == cur_mconc) mconc_sel = i - 1;
+    }
+    SendMessageW(state.hComboMaxConcurrent, CB_SETCURSEL, mconc_sel, 0);
+    state.tab_controls[4].push_back(state.hComboMaxConcurrent);
+
+    auto fmt_two = [](int v) -> std::wstring {
+        if (v < 0) return L"00";
+        return (v < 10 ? L"0" : L"") + std::to_wstring(v);
+    };
+
+    state.hChkSchedStart = CreateWindowExW(0, L"BUTTON", L"Start queue at (HH:MM, 24h):",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y + DpiHelper::scale(70, dpi),
+        DpiHelper::scale(215, dpi), DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkSchedStart, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    bool has_start = (sched.start_hour >= 0 && sched.start_minute >= 0);
+    if (has_start) {
+        SendMessageW(state.hChkSchedStart, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[4].push_back(state.hChkSchedStart);
+
+    std::wstring w_sh = fmt_two(has_start ? sched.start_hour : 2);
+    state.hEditStartHour = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", w_sh.c_str(),
+        WS_CHILD | ES_NUMBER | WS_TABSTOP,
+        page_x + DpiHelper::scale(220, dpi), page_y + DpiHelper::scale(69, dpi),
+        DpiHelper::scale(36, dpi), DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hEditStartHour, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    SendMessageW(state.hEditStartHour, EM_SETLIMITTEXT, 2, 0);
+    state.tab_controls[4].push_back(state.hEditStartHour);
+
+    HWND hLblStartColon = CreateWindowExW(0, L"STATIC", L":",
+        WS_CHILD | SS_CENTER,
+        page_x + DpiHelper::scale(258, dpi), page_y + DpiHelper::scale(71, dpi),
+        DpiHelper::scale(10, dpi), DpiHelper::scale(20, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hLblStartColon, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    state.tab_controls[4].push_back(hLblStartColon);
+
+    std::wstring w_sm = fmt_two(has_start ? sched.start_minute : 0);
+    state.hEditStartMin = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", w_sm.c_str(),
+        WS_CHILD | ES_NUMBER | WS_TABSTOP,
+        page_x + DpiHelper::scale(270, dpi), page_y + DpiHelper::scale(69, dpi),
+        DpiHelper::scale(36, dpi), DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hEditStartMin, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    SendMessageW(state.hEditStartMin, EM_SETLIMITTEXT, 2, 0);
+    state.tab_controls[4].push_back(state.hEditStartMin);
+
+    state.hChkSchedStop = CreateWindowExW(0, L"BUTTON", L"Stop queue at (HH:MM, 24h):",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y + DpiHelper::scale(104, dpi),
+        DpiHelper::scale(215, dpi), DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkSchedStop, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    bool has_stop = (sched.stop_hour >= 0 && sched.stop_minute >= 0);
+    if (has_stop) {
+        SendMessageW(state.hChkSchedStop, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[4].push_back(state.hChkSchedStop);
+
+    std::wstring w_eh = fmt_two(has_stop ? sched.stop_hour : 6);
+    state.hEditStopHour = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", w_eh.c_str(),
+        WS_CHILD | ES_NUMBER | WS_TABSTOP,
+        page_x + DpiHelper::scale(220, dpi), page_y + DpiHelper::scale(103, dpi),
+        DpiHelper::scale(36, dpi), DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hEditStopHour, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    SendMessageW(state.hEditStopHour, EM_SETLIMITTEXT, 2, 0);
+    state.tab_controls[4].push_back(state.hEditStopHour);
+
+    HWND hLblStopColon = CreateWindowExW(0, L"STATIC", L":",
+        WS_CHILD | SS_CENTER,
+        page_x + DpiHelper::scale(258, dpi), page_y + DpiHelper::scale(105, dpi),
+        DpiHelper::scale(10, dpi), DpiHelper::scale(20, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hLblStopColon, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    state.tab_controls[4].push_back(hLblStopColon);
+
+    std::wstring w_em = fmt_two(has_stop ? sched.stop_minute : 0);
+    state.hEditStopMin = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", w_em.c_str(),
+        WS_CHILD | ES_NUMBER | WS_TABSTOP,
+        page_x + DpiHelper::scale(270, dpi), page_y + DpiHelper::scale(103, dpi),
+        DpiHelper::scale(36, dpi), DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hEditStopMin, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    SendMessageW(state.hEditStopMin, EM_SETLIMITTEXT, 2, 0);
+    state.tab_controls[4].push_back(state.hEditStopMin);
+
+    state.hChkSchedShutdown = CreateWindowExW(0, L"BUTTON", L"Turn off computer when downloads finish",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y + DpiHelper::scale(140, dpi),
+        page_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkSchedShutdown, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    if (sched.shutdown_on_completion) {
+        SendMessageW(state.hChkSchedShutdown, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[4].push_back(state.hChkSchedShutdown);
+
+    HWND hLblPostCmd = CreateWindowExW(0, L"STATIC", L"Run command when finished (optional):",
+        WS_CHILD, page_x, page_y + DpiHelper::scale(174, dpi), page_w, DpiHelper::scale(20, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hLblPostCmd, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    state.tab_controls[4].push_back(hLblPostCmd);
+
+    std::wstring w_cmd = sys::utf8_to_wide(sched.post_download_command);
+    state.hEditSchedPostCmd = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", w_cmd.c_str(),
+        WS_CHILD | ES_AUTOHSCROLL | WS_TABSTOP,
+        page_x, page_y + DpiHelper::scale(196, dpi), page_w, DpiHelper::scale(24, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hEditSchedPostCmd, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    state.tab_controls[4].push_back(state.hEditSchedPostCmd);
+
     // Select initial tab
+    if (initial_tab < 0 || initial_tab >= 5) initial_tab = 0;
     TabCtrl_SetCurSel(state.hTab, initial_tab);
     SwitchTab(&state, initial_tab);
 

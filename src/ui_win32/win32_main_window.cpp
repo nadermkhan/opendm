@@ -1676,7 +1676,7 @@ void Win32MainWindow::on_speed_limiter() {
 }
 
 void Win32MainWindow::on_scheduler() {
-    on_options(1); // open connection tab
+    on_options(4); // open scheduler tab
 }
 
 void Win32MainWindow::on_options(int initial_tab) {
