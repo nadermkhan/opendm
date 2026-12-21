@@ -163,6 +163,7 @@ LRESULT CALLBACK YtWaitWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 
 Win32MainWindow::Win32MainWindow(HINSTANCE hInstance) : hInstance_(hInstance) {
     DpiHelper::set_font_scale_percent(QueueManager::instance().get_ui_font_scale_percent());
+    sidebar_visible_ = QueueManager::instance().is_show_categories_sidebar();
     dpi_ = DpiHelper::get_dpi(nullptr);
     sidebar_width_ = DpiHelper::scale(220, dpi_);
     hFont_ = DpiHelper::create_font(9, FW_NORMAL, false, dpi_);
@@ -387,7 +388,7 @@ void Win32MainWindow::setup_menubar() {
 
     // 4. View Menu
     HMENU hView = CreatePopupMenu();
-    AppendMenuW(hView, MF_STRING | MF_CHECKED, IDM_VIEW_SIDEBAR, L"Categories Sidebar");
+    AppendMenuW(hView, MF_STRING | (sidebar_visible_ ? MF_CHECKED : MF_UNCHECKED), IDM_VIEW_SIDEBAR, L"Categories Sidebar");
     AppendMenuW(hView, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hView, MF_STRING, IDM_VIEW_FONT_LARGER, L"Larger Font\tCtrl++");
     AppendMenuW(hView, MF_STRING, IDM_VIEW_FONT_SMALLER, L"Smaller Font\tCtrl+-");
@@ -2142,6 +2143,8 @@ LRESULT CALLBACK Win32MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 case IDM_FILE_COPY_URL: self->on_copy_url(); return 0;
                 case IDM_VIEW_SIDEBAR: {
                     self->sidebar_visible_ = !self->sidebar_visible_;
+                    QueueManager::instance().set_show_categories_sidebar(self->sidebar_visible_);
+                    QueueManager::instance().save_to_file();
                     self->update_layout();
                     HMENU hMenu = GetMenu(hwnd);
                     if (hMenu) {

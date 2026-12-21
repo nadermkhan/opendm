@@ -175,6 +175,10 @@ public:
     void set_monitor_clipboard(bool enable);
     bool is_monitor_clipboard() const;
 
+    // Categories sidebar visibility preference (default true)
+    void set_show_categories_sidebar(bool show);
+    bool is_show_categories_sidebar() const;
+
     // Category folder lookup and collision-safe auto-destination path resolution
     std::string get_category_save_dir(const std::string& category) const;
     std::string resolve_auto_destination_path(const std::string& url,
@@ -234,6 +238,7 @@ private:
     std::atomic<bool> minimize_to_tray_{true};
     std::atomic<bool> launch_on_startup_{false};
     std::atomic<bool> monitor_clipboard_{true};
+    std::atomic<bool> show_categories_sidebar_{true};
     mutable std::atomic<bool> dirty_{false};
 
     std::mutex teardown_mutex_;

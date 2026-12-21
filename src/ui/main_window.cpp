@@ -679,6 +679,7 @@ void MainWindow::setup_sidebar(GtkWidget* paned) {
     }
 
     gtk_paned_set_start_child(GTK_PANED(paned), sidebar_vbox_);
+    gtk_widget_set_visible(sidebar_vbox_, QueueManager::instance().is_show_categories_sidebar() ? TRUE : FALSE);
 }
 
 void MainWindow::setup_downloads_view(GtkWidget* paned) {
@@ -780,8 +781,10 @@ void MainWindow::setup_statusbar(GtkWidget* parent_box) {
 
 void MainWindow::on_sidebar_toggle_clicked() {
     if (sidebar_vbox_) {
-        bool vis = gtk_widget_get_visible(sidebar_vbox_);
-        gtk_widget_set_visible(sidebar_vbox_, !vis);
+        bool new_vis = !gtk_widget_get_visible(sidebar_vbox_);
+        gtk_widget_set_visible(sidebar_vbox_, new_vis ? TRUE : FALSE);
+        QueueManager::instance().set_show_categories_sidebar(new_vis);
+        QueueManager::instance().save_to_file();
     }
 }
 

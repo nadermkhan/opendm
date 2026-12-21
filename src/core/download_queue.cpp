@@ -630,6 +630,14 @@ bool QueueManager::is_monitor_clipboard() const {
     return monitor_clipboard_.load(std::memory_order_relaxed);
 }
 
+void QueueManager::set_show_categories_sidebar(bool show) {
+    show_categories_sidebar_.store(show, std::memory_order_relaxed);
+}
+
+bool QueueManager::is_show_categories_sidebar() const {
+    return show_categories_sidebar_.load(std::memory_order_relaxed);
+}
+
 std::string QueueManager::get_category_save_dir(const std::string& category) const {
     const std::string cat = category.empty() ? "General" : category;
     fs::path cfg_path = sys::path_from_utf8(sys::get_appdata_dir_utf8()) / "category_paths.cfg";
@@ -900,6 +908,7 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"minimize_to_tray", minimize_to_tray_.load(std::memory_order_relaxed)},
             {"launch_on_startup", launch_on_startup_.load(std::memory_order_relaxed)},
             {"monitor_clipboard", monitor_clipboard_.load(std::memory_order_relaxed)},
+            {"show_categories_sidebar", show_categories_sidebar_.load(std::memory_order_relaxed)},
             {"scheduler", {
                 {"enabled", sched.enabled},
                 {"start_hour", sched.start_hour},
@@ -995,6 +1004,7 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         bool min_tray = s.value("minimize_to_tray", true);
         bool launch_startup = s.value("launch_on_startup", false);
         bool monitor_clip = s.value("monitor_clipboard", true);
+        bool show_sidebar = s.value("show_categories_sidebar", true);
 
         if (main_queue_) main_queue_->set_max_concurrent(mconc);
         enable_global_speed_limit(gl_en);
@@ -1006,6 +1016,7 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         set_minimize_to_tray(min_tray);
         set_launch_on_startup(launch_startup);
         set_monitor_clipboard(monitor_clip);
+        set_show_categories_sidebar(show_sidebar);
 
         if (main_queue_ && s.contains("scheduler") && s["scheduler"].is_object()) {
             const auto& scj = s["scheduler"];

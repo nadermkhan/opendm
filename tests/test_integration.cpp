@@ -1227,6 +1227,36 @@ int main(int argc, char* argv[]) {
         std::cout << "  [PASS] Scheduler config persistence verified." << std::endl;
     }
 
+    // 27. Categories Sidebar Visibility Persistence
+    std::cout << "[Test 27] Categories Sidebar Visibility Persistence..." << std::endl;
+    {
+        fs::path cfg_dir = fs::temp_directory_path() / "opendm_sidebar_pref_test";
+        std::error_code ec;
+        fs::remove_all(cfg_dir, ec);
+        fs::create_directories(cfg_dir, ec);
+
+        auto& qm = opendm::QueueManager::instance();
+        const std::string prev_storage = qm.get_storage_path();
+        const bool prev_sidebar = qm.is_show_categories_sidebar();
+
+        assert(prev_sidebar == true);
+        const std::string state_file = opendm::sys::path_to_utf8(cfg_dir / "downloads.json");
+        qm.clear_all();
+        qm.set_storage_path(state_file);
+        qm.set_show_categories_sidebar(false);
+        assert(qm.save_to_file(state_file));
+
+        qm.set_show_categories_sidebar(true);
+        assert(qm.load_from_file(state_file));
+        assert(qm.is_show_categories_sidebar() == false);
+
+        qm.clear_all();
+        qm.set_storage_path(prev_storage);
+        qm.set_show_categories_sidebar(prev_sidebar);
+        fs::remove_all(cfg_dir, ec);
+        std::cout << "  [PASS] Categories sidebar visibility persistence verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }
