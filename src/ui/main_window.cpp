@@ -96,12 +96,65 @@ const char* get_file_icon_name(const std::string& filename) {
 }
 
 // Fixed base column widths at 100% font scale: Size, Status, Time Left, Speed, Date Added, Domain
-constexpr int kBaseColWidths[6] = {96, 104, 88, 88, 156, 128};
+constexpr int kBaseColWidths[6] = {92, 98, 86, 94, 146, 168};
 
 int scaled_col_width(size_t col_idx) {
     if (col_idx >= 6) return 100;
     const int pct = QueueManager::instance().get_ui_font_scale_percent();
     return static_cast<int>(kBaseColWidths[col_idx] * (static_cast<double>(pct) / 100.0));
+}
+
+struct ColSlotMeasure {
+    int min_w{0};
+    int nat_w{0};
+};
+
+// Wraps a widget in a slot with deterministic horizontal min/nat width so GTK4
+// GtkBox keeps header and every row aligned to the exact same pixel column edges.
+GtkWidget* make_col_slot(GtkWidget* child, int min_w, int nat_w, bool hexpand) {
+    GtkWidget* slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_overflow(slot, GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_hexpand(slot, hexpand ? TRUE : FALSE);
+    gtk_widget_set_halign(slot, GTK_ALIGN_FILL);
+    gtk_widget_set_valign(slot, GTK_ALIGN_CENTER);
+
+    auto* spec = new ColSlotMeasure{min_w, nat_w};
+    g_object_set_data_full(G_OBJECT(slot), "opendm_col_spec", spec, +[](gpointer p) {
+        delete static_cast<ColSlotMeasure*>(p);
+    });
+
+    GtkLayoutManager* lm = gtk_custom_layout_new(
+        nullptr,
+        +[](GtkWidget* w, GtkOrientation orientation, int for_size,
+            int* min_sz, int* nat_sz, int* min_base, int* nat_base) {
+            if (orientation == GTK_ORIENTATION_HORIZONTAL) {
+                auto* s = static_cast<ColSlotMeasure*>(g_object_get_data(G_OBJECT(w), "opendm_col_spec"));
+                *min_sz = s ? s->min_w : 80;
+                *nat_sz = s ? s->nat_w : 80;
+                if (min_base) *min_base = -1;
+                if (nat_base) *nat_base = -1;
+                return;
+            }
+            GtkWidget* c = gtk_widget_get_first_child(w);
+            if (c && gtk_widget_get_visible(c)) {
+                gtk_widget_measure(c, orientation, for_size, min_sz, nat_sz, min_base, nat_base);
+            } else {
+                *min_sz = 0;
+                *nat_sz = 0;
+                if (min_base) *min_base = -1;
+                if (nat_base) *nat_base = -1;
+            }
+        },
+        +[](GtkWidget* w, int width, int height, int baseline) {
+            GtkWidget* c = gtk_widget_get_first_child(w);
+            if (c && gtk_widget_get_visible(c)) {
+                gtk_widget_allocate(c, width, height, baseline, nullptr);
+            }
+        }
+    );
+    gtk_widget_set_layout_manager(slot, lm);
+    gtk_box_append(GTK_BOX(slot), child);
+    return slot;
 }
 
 } // namespace
@@ -787,21 +840,21 @@ void MainWindow::setup_downloads_view(GtkWidget* paned) {
     GtkWidget* hdr_name = gtk_label_new("File Name");
     gtk_widget_add_css_class(hdr_name, "idm-col-header");
     gtk_label_set_xalign(GTK_LABEL(hdr_name), 0.0f);
-    gtk_label_set_width_chars(GTK_LABEL(hdr_name), 12);
     gtk_label_set_ellipsize(GTK_LABEL(hdr_name), PANGO_ELLIPSIZE_END);
     gtk_widget_set_hexpand(hdr_name, TRUE);
     gtk_box_append(GTK_BOX(col0_hdr), hdr_name);
-    gtk_box_append(GTK_BOX(header_box), col0_hdr);
+    gtk_box_append(GTK_BOX(header_box), make_col_slot(col0_hdr, 180, 260, true));
 
     auto add_hdr_col = [&](const char* title, size_t col_idx) {
+        const int col_px = scaled_col_width(col_idx);
         GtkWidget* lbl = gtk_label_new(title);
         gtk_widget_add_css_class(lbl, "idm-col-header");
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
         gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
-        gtk_widget_set_hexpand(lbl, FALSE);
-        gtk_widget_set_size_request(lbl, scaled_col_width(col_idx), -1);
-        gtk_box_append(GTK_BOX(header_box), lbl);
-        header_col_widgets_.push_back(lbl);
+        gtk_widget_set_hexpand(lbl, TRUE);
+        GtkWidget* slot = make_col_slot(lbl, col_px, col_px, false);
+        gtk_box_append(GTK_BOX(header_box), slot);
+        header_col_widgets_.push_back(slot);
     };
 
     add_hdr_col("Size", 0);
@@ -948,14 +1001,13 @@ void MainWindow::refresh_downloads_list() {
         gtk_widget_set_valign(f_icon, GTK_ALIGN_CENTER);
         GtkWidget* lbl_name = gtk_label_new(s->get_filename().c_str());
         gtk_label_set_xalign(GTK_LABEL(lbl_name), 0.0f);
-        gtk_label_set_width_chars(GTK_LABEL(lbl_name), 12);
         gtk_label_set_ellipsize(GTK_LABEL(lbl_name), PANGO_ELLIPSIZE_END);
         gtk_widget_set_hexpand(lbl_name, TRUE);
         gtk_widget_set_valign(lbl_name, GTK_ALIGN_CENTER);
         gtk_widget_set_tooltip_text(lbl_name, s->get_filename().c_str());
         gtk_box_append(GTK_BOX(col0), f_icon);
         gtk_box_append(GTK_BOX(col0), lbl_name);
-        gtk_box_append(GTK_BOX(row_box), col0);
+        gtk_box_append(GTK_BOX(row_box), make_col_slot(col0, 180, 260, true));
 
         auto add_col_cell = [&](size_t col_idx, const std::string& txt,
                                 const char* badge_class = nullptr, const char* tooltip = nullptr) {
@@ -976,18 +1028,15 @@ void MainWindow::refresh_downloads_list() {
                 gtk_widget_set_hexpand(lbl, FALSE);
 
                 GtkWidget* badge_wrap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-                gtk_widget_set_hexpand(badge_wrap, FALSE);
                 gtk_widget_set_valign(badge_wrap, GTK_ALIGN_CENTER);
-                gtk_widget_set_size_request(badge_wrap, col_px, -1);
                 gtk_box_append(GTK_BOX(badge_wrap), lbl);
-                gtk_box_append(GTK_BOX(row_box), badge_wrap);
+                gtk_box_append(GTK_BOX(row_box), make_col_slot(badge_wrap, col_px, col_px, false));
                 return;
             }
 
             gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-            gtk_widget_set_hexpand(lbl, FALSE);
-            gtk_widget_set_size_request(lbl, col_px, -1);
-            gtk_box_append(GTK_BOX(row_box), lbl);
+            gtk_widget_set_hexpand(lbl, TRUE);
+            gtk_box_append(GTK_BOX(row_box), make_col_slot(lbl, col_px, col_px, false));
         };
 
         // Col 1: Size
@@ -1153,8 +1202,18 @@ void MainWindow::sync_selection_visuals() {
 
 void MainWindow::update_column_header_widths() {
     for (size_t i = 0; i < header_col_widgets_.size(); ++i) {
-        if (header_col_widgets_[i]) {
-            gtk_widget_set_size_request(header_col_widgets_[i], scaled_col_width(i), -1);
+        GtkWidget* w = header_col_widgets_[i];
+        if (!w) continue;
+        const int col_px = scaled_col_width(i);
+        auto* spec = static_cast<ColSlotMeasure*>(g_object_get_data(G_OBJECT(w), "opendm_col_spec"));
+        if (spec) {
+            if (spec->min_w != col_px || spec->nat_w != col_px) {
+                spec->min_w = col_px;
+                spec->nat_w = col_px;
+                gtk_widget_queue_resize(w);
+            }
+        } else {
+            gtk_widget_set_size_request(w, col_px, -1);
         }
     }
 }
