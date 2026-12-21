@@ -147,6 +147,7 @@ jobs:
           node-version: '20'
 
       - name: Verify Version Consistency
+        shell: bash
         run: |
           if [ "${{ github.ref_type }}" = "tag" ]; then
             node scripts/bump_version.mjs --check --check-tag "${{ github.ref_name }}"
