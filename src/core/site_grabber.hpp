@@ -45,9 +45,12 @@ public:
     bool is_running() const;
 
     std::vector<DiscoveredFile> get_discovered_files() const;
+    std::string get_last_error() const;
 
+    static std::string normalize_seed_url(const std::string& raw_url);
     static std::string resolve_url(const std::string& base_url, const std::string& relative_url);
     static std::string extract_host(const std::string& url);
+    static std::vector<std::string> extract_links_from_html(const std::string& html, std::string* out_base_href = nullptr);
 
 private:
     void crawl_loop();
@@ -64,6 +67,7 @@ private:
     std::set<std::string> visited_urls_;
     std::vector<DiscoveredFile> discovered_files_;
     std::string base_host_;
+    std::string last_error_;
 };
 
 } // namespace opendm

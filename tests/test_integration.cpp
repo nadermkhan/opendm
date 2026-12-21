@@ -2,6 +2,7 @@
 #include "core/site_logon.hpp"
 #include "core/download_session.hpp"
 #include "core/download_queue.hpp"
+#include "core/site_grabber.hpp"
 #include "core/win32_unicode.hpp"
 #include "core/youtube_engine.hpp"
 #include "core/native_host_setup.hpp"
@@ -1255,6 +1256,42 @@ int main(int argc, char* argv[]) {
         qm.set_show_categories_sidebar(prev_sidebar);
         fs::remove_all(cfg_dir, ec);
         std::cout << "  [PASS] Categories sidebar visibility persistence verified." << std::endl;
+    }
+
+    // 28. SiteGrabber URL Normalization, Resolution & HTML Link Extraction
+    std::cout << "[Test 28] SiteGrabber URL Normalization, Resolution & HTML Extraction..." << std::endl;
+    {
+        assert(opendm::SiteGrabber::normalize_seed_url("  example.com/files  ") == "https://example.com/files");
+        assert(opendm::SiteGrabber::normalize_seed_url("https://https://example.com") == "https://example.com");
+        assert(opendm::SiteGrabber::normalize_seed_url("http://https://example.com/a") == "https://example.com/a");
+        assert(opendm::SiteGrabber::normalize_seed_url("https://").empty());
+        assert(opendm::SiteGrabber::normalize_seed_url("   ").empty());
+
+        // Relative resolution ignoring query string slashes and normalizing .. segments
+        assert(opendm::SiteGrabber::resolve_url(
+                   "https://example.com/a/b/page.html?redir=https://other.com/x/y",
+                   "../downloads/app.zip#section") ==
+               "https://example.com/a/downloads/app.zip");
+        assert(opendm::SiteGrabber::resolve_url("https://example.com/page", "//cdn.example.com/video.mp4") ==
+               "https://cdn.example.com/video.mp4");
+        assert(opendm::SiteGrabber::resolve_url("https://example.com/", "javascript:void(0)").empty());
+        assert(opendm::SiteGrabber::resolve_url("https://example.com/", "mailto:test@example.com").empty());
+
+        // HTML extraction: quoted, single-quoted, unquoted, data-src, poster, &amp; decoding, <base>, skipping <script>
+        const std::string sample_html =
+            "<html><head><base href=\"https://example.com/assets/\">"
+            "<script>var fake='<a href=\"ignore.zip\">';</script></head><body>"
+            "<a href=\"../dl/one.zip?a=1&amp;b=2\">One</a>"
+            "<a href='two.pdf'>Two</a>"
+            "<a href=three.mp3>Three</a>"
+            "<video poster=\"thumb.jpg\" data-src=\"movie.mp4\"></video>"
+            "</body></html>";
+        std::string base_href;
+        auto links = opendm::SiteGrabber::extract_links_from_html(sample_html, &base_href);
+        assert(base_href == "https://example.com/assets/");
+        assert((links == std::vector<std::string>{"../dl/one.zip?a=1&b=2", "two.pdf", "three.mp3", "thumb.jpg", "movie.mp4"}));
+
+        std::cout << "  [PASS] SiteGrabber normalization, resolution & HTML extraction verified." << std::endl;
     }
 
     std::cout << "All Subsystem Integration tests passed!" << std::endl;

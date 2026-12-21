@@ -174,10 +174,15 @@ void GrabberDialog::setup_ui() {
 
 void GrabberDialog::on_start_crawl_clicked() {
     const char* url_text = gtk_editable_get_text(GTK_EDITABLE(url_entry_));
-    if (!url_text || strlen(url_text) == 0) return;
+    std::string norm_url = url_text ? SiteGrabber::normalize_seed_url(url_text) : "";
+    if (norm_url.empty()) {
+        gtk_label_set_text(GTK_LABEL(status_label_), "Please enter a valid http:// or https:// website URL.");
+        return;
+    }
+    gtk_editable_set_text(GTK_EDITABLE(url_entry_), norm_url.c_str());
 
     GrabberConfig cfg;
-    cfg.seed_url = url_text;
+    cfg.seed_url = norm_url;
     cfg.max_depth = static_cast<int>(gtk_spin_button_get_value(GTK_SPIN_BUTTON(depth_spin_)));
 
     guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(domain_combo_));
@@ -257,10 +262,17 @@ void GrabberDialog::on_start_crawl_clicked() {
             g_idle_add(+[](gpointer data) -> gboolean {
                 auto* e = static_cast<StatEvent*>(data);
                 if (e->alive && e->alive->load() && e->self->window_ && GTK_IS_WIDGET(e->self->window_)) {
-                    gtk_label_set_text(GTK_LABEL(e->self->status_label_), e->status.c_str());
                     if (e->status == "Crawl complete") {
                         gtk_widget_set_sensitive(e->self->btn_start_, TRUE);
                         gtk_widget_set_sensitive(e->self->btn_stop_, FALSE);
+                        std::string err = e->self->grabber_.get_last_error();
+                        if (e->self->discovered_.empty() && !err.empty()) {
+                            gtk_label_set_text(GTK_LABEL(e->self->status_label_), err.c_str());
+                        } else {
+                            gtk_label_set_text(GTK_LABEL(e->self->status_label_), e->status.c_str());
+                        }
+                    } else {
+                        gtk_label_set_text(GTK_LABEL(e->self->status_label_), e->status.c_str());
                     }
                 }
                 delete e;

@@ -24,10 +24,13 @@ struct GrabberDialogState {
     HWND hwnd{nullptr};
     HWND hEditUrl{nullptr};
     HWND hEditDepth{nullptr};
+    HWND hComboScope{nullptr};
     HWND hChkVideo{nullptr};
     HWND hChkAudio{nullptr};
     HWND hChkComp{nullptr};
     HWND hChkDocs{nullptr};
+    HWND hChkPrograms{nullptr};
+    HWND hChkImages{nullptr};
     HWND hListView{nullptr};
     HWND hStaticStatus{nullptr};
     HWND hBtnStart{nullptr};
@@ -93,7 +96,13 @@ LRESULT CALLBACK GrabberWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 EnableWindow(state->hBtnStart, TRUE);
                 EnableWindow(state->hBtnStop, FALSE);
                 EnableWindow(state->hBtnDownloadAll, !state->discovered.empty());
-                std::wstring st = L"Finished. Discovered " + std::to_wstring(state->discovered.size()) + L" files.";
+                std::string last_err = state->grabber.get_last_error();
+                std::wstring st;
+                if (state->discovered.empty() && !last_err.empty()) {
+                    st = sys::utf8_to_wide(last_err);
+                } else {
+                    st = L"Finished. Discovered " + std::to_wstring(state->discovered.size()) + L" files.";
+                }
                 SetWindowTextW(state->hStaticStatus, st.c_str());
             }
             return 0;
@@ -101,8 +110,15 @@ LRESULT CALLBACK GrabberWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_COMMAND: {
             int id = LOWORD(wParam);
             if (id == 901) { // Start Crawl
-                std::string start_url = get_window_text_utf8(state->hEditUrl);
-                if (start_url.empty()) return 0;
+                std::string raw_url = get_window_text_utf8(state->hEditUrl);
+                std::string start_url = SiteGrabber::normalize_seed_url(raw_url);
+                if (start_url.empty()) {
+                    MessageBoxW(hwnd, L"Please enter a valid http:// or https:// website URL.", L"Site Grabber", MB_OK | MB_ICONWARNING);
+                    SetFocus(state->hEditUrl);
+                    return 0;
+                }
+                std::wstring wnorm = sys::utf8_to_wide(start_url);
+                SetWindowTextW(state->hEditUrl, wnorm.c_str());
 
                 wchar_t d_buf[16] = {0};
                 GetWindowTextW(state->hEditDepth, d_buf, 16);
@@ -113,18 +129,31 @@ LRESULT CALLBACK GrabberWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 GrabberConfig cfg;
                 cfg.seed_url = start_url;
                 cfg.max_depth = depth;
+                cfg.domain_scope = DomainScope::INCLUDE_SUBDOMAINS;
+                if (state->hComboScope) {
+                    int scope_sel = static_cast<int>(SendMessageW(state->hComboScope, CB_GETCURSEL, 0, 0));
+                    if (scope_sel == 0) cfg.domain_scope = DomainScope::SAME_DOMAIN_ONLY;
+                    else if (scope_sel == 1) cfg.domain_scope = DomainScope::INCLUDE_SUBDOMAINS;
+                    else if (scope_sel == 2) cfg.domain_scope = DomainScope::ANY_DOMAIN;
+                }
 
                 if (SendMessageW(state->hChkVideo, BM_GETCHECK, 0, 0) == BST_CHECKED) {
-                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"mp4", "mkv", "avi", "webm", "flv", "mov"});
+                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"mp4", "mkv", "avi", "webm", "flv", "mov", "wmv", "m4v", "3gp", "ts", "vtt", "srt"});
                 }
                 if (SendMessageW(state->hChkAudio, BM_GETCHECK, 0, 0) == BST_CHECKED) {
-                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"mp3", "wav", "flac", "aac", "m4a", "ogg"});
+                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"mp3", "wav", "flac", "aac", "m4a", "ogg", "opus"});
                 }
                 if (SendMessageW(state->hChkComp, BM_GETCHECK, 0, 0) == BST_CHECKED) {
-                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"zip", "rar", "7z", "tar", "gz", "bz2"});
+                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"zip", "rar", "7z", "tar", "gz", "bz2", "xz"});
                 }
                 if (SendMessageW(state->hChkDocs, BM_GETCHECK, 0, 0) == BST_CHECKED) {
-                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"pdf", "doc", "docx", "xls", "xlsx", "epub"});
+                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub"});
+                }
+                if (state->hChkPrograms && SendMessageW(state->hChkPrograms, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"exe", "msi", "msix", "dmg", "pkg", "deb", "rpm", "apk", "appimage", "iso"});
+                }
+                if (state->hChkImages && SendMessageW(state->hChkImages, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+                    cfg.file_extensions.insert(cfg.file_extensions.end(), {"jpg", "jpeg", "png", "webp", "gif", "svg"});
                 }
 
                 state->discovered.clear();
@@ -178,14 +207,19 @@ LRESULT CALLBACK GrabberWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 std::string base_dir = QueueManager::instance().get_default_save_dir();
                 if (base_dir.empty()) base_dir = sys::get_downloads_dir_utf8();
                 static std::atomic<uint64_t> cnt{1};
+                size_t added = 0;
                 for (const auto& df : state->discovered) {
                     std::string id_str = "grabber_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(cnt.fetch_add(1));
                     std::string fn = DownloadSession::sanitize_filename(df.filename.empty() ? "grabbed_file.bin" : df.filename);
-                    std::string dest_path = sys::path_to_utf8(sys::path_from_utf8(base_dir) / sys::path_from_utf8(fn));
+                    std::string raw_dest = sys::path_to_utf8(sys::path_from_utf8(base_dir) / sys::path_from_utf8(fn));
+                    std::string dest_path = QueueManager::instance().make_unique_destination_path(raw_dest);
                     auto sess = std::make_shared<DownloadSession>(id_str, df.url, dest_path);
-                    QueueManager::instance().get_main_queue().add_session(sess, true);
+                    if (!df.category.empty()) sess->set_category(df.category);
+                    QueueManager::instance().get_main_queue().add_session(sess, false);
+                    added++;
                 }
-                MessageBoxW(hwnd, L"Added all discovered files to download queue!", L"Site Grabber", MB_OK | MB_ICONINFORMATION);
+                std::wstring done_msg = L"Added " + std::to_wstring(added) + L" discovered file(s) to the download queue.";
+                MessageBoxW(hwnd, done_msg.c_str(), L"Site Grabber", MB_OK | MB_ICONINFORMATION);
                 return 0;
             }
             if (id == IDCANCEL || id == 904) {
@@ -236,7 +270,7 @@ void Win32GrabberDialog::show(HWND parent) {
     }
 
     int dlg_w = DpiHelper::scale(650, dpi);
-    int dlg_h = DpiHelper::scale(480, dpi);
+    int dlg_h = DpiHelper::scale(515, dpi);
 
     int x = 0, y = 0;
     compute_centered_pos(parent, dlg_w, dlg_h, x, y);
@@ -259,47 +293,74 @@ void Win32GrabberDialog::show(HWND parent) {
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(hLblUrl, WM_SETFONT, (WPARAM)state.hFontBold, TRUE);
 
-    state.hEditUrl = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"https://",
-        WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+    state.hEditUrl = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
         margin_x + DpiHelper::scale(95, dpi), cur_y, content_w - DpiHelper::scale(95, dpi), DpiHelper::scale(24, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hEditUrl, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    SendMessageW(state.hEditUrl, EM_SETCUEBANNER, TRUE, (LPARAM)L"https://example.com");
 
     cur_y += DpiHelper::scale(30, dpi);
 
-    // Depth & Filters row
+    // Depth & Domain Scope row
     HWND hLblDepth = CreateWindowExW(0, L"STATIC", L"Explore Depth (1-5):", WS_CHILD | WS_VISIBLE,
         margin_x, cur_y + 2, DpiHelper::scale(130, dpi), DpiHelper::scale(20, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(hLblDepth, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
     state.hEditDepth = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"2",
-        WS_CHILD | WS_VISIBLE | ES_NUMBER,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER,
         margin_x + DpiHelper::scale(135, dpi), cur_y, DpiHelper::scale(40, dpi), DpiHelper::scale(22, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hEditDepth, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
-    // Filter checkboxes
-    int chk_x = margin_x + DpiHelper::scale(200, dpi);
-    state.hChkVideo = CreateWindowExW(0, L"BUTTON", L"Video", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        chk_x, cur_y, DpiHelper::scale(60, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND hLblScope = CreateWindowExW(0, L"STATIC", L"Scope:", WS_CHILD | WS_VISIBLE,
+        margin_x + DpiHelper::scale(195, dpi), cur_y + 2, DpiHelper::scale(50, dpi), DpiHelper::scale(20, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hLblScope, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+
+    state.hComboScope = CreateWindowExW(0, L"COMBOBOX", L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
+        margin_x + DpiHelper::scale(245, dpi), cur_y - 1, DpiHelper::scale(190, dpi), DpiHelper::scale(140, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hComboScope, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    SendMessageW(state.hComboScope, CB_ADDSTRING, 0, (LPARAM)L"Same domain only");
+    SendMessageW(state.hComboScope, CB_ADDSTRING, 0, (LPARAM)L"Include subdomains");
+    SendMessageW(state.hComboScope, CB_ADDSTRING, 0, (LPARAM)L"Any domain");
+    SendMessageW(state.hComboScope, CB_SETCURSEL, 1, 0);
+
+    cur_y += DpiHelper::scale(28, dpi);
+
+    // Filter checkboxes row
+    int chk_x = margin_x;
+    state.hChkVideo = CreateWindowExW(0, L"BUTTON", L"Video", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        chk_x, cur_y, DpiHelper::scale(65, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hChkVideo, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     SendMessageW(state.hChkVideo, BM_SETCHECK, BST_CHECKED, 0);
 
-    state.hChkAudio = CreateWindowExW(0, L"BUTTON", L"Audio", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        chk_x + DpiHelper::scale(65, dpi), cur_y, DpiHelper::scale(60, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    state.hChkAudio = CreateWindowExW(0, L"BUTTON", L"Audio", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        chk_x + DpiHelper::scale(70, dpi), cur_y, DpiHelper::scale(65, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hChkAudio, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     SendMessageW(state.hChkAudio, BM_SETCHECK, BST_CHECKED, 0);
 
-    state.hChkComp = CreateWindowExW(0, L"BUTTON", L"Archives", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        chk_x + DpiHelper::scale(130, dpi), cur_y, DpiHelper::scale(75, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    state.hChkComp = CreateWindowExW(0, L"BUTTON", L"Archives", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        chk_x + DpiHelper::scale(140, dpi), cur_y, DpiHelper::scale(80, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hChkComp, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     SendMessageW(state.hChkComp, BM_SETCHECK, BST_CHECKED, 0);
 
-    state.hChkDocs = CreateWindowExW(0, L"BUTTON", L"Documents", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-        chk_x + DpiHelper::scale(210, dpi), cur_y, DpiHelper::scale(85, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    state.hChkDocs = CreateWindowExW(0, L"BUTTON", L"Documents", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        chk_x + DpiHelper::scale(225, dpi), cur_y, DpiHelper::scale(95, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hChkDocs, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     SendMessageW(state.hChkDocs, BM_SETCHECK, BST_CHECKED, 0);
+
+    state.hChkPrograms = CreateWindowExW(0, L"BUTTON", L"Programs", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        chk_x + DpiHelper::scale(325, dpi), cur_y, DpiHelper::scale(85, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkPrograms, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    SendMessageW(state.hChkPrograms, BM_SETCHECK, BST_CHECKED, 0);
+
+    state.hChkImages = CreateWindowExW(0, L"BUTTON", L"Images", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        chk_x + DpiHelper::scale(415, dpi), cur_y, DpiHelper::scale(75, dpi), DpiHelper::scale(22, dpi), hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkImages, WM_SETFONT, (WPARAM)state.hFont, TRUE);
 
     cur_y += DpiHelper::scale(30, dpi);
 
