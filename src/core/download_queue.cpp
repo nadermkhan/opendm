@@ -21,6 +21,12 @@ namespace opendm {
 
 namespace {
 
+constexpr const char* kDefaultInterceptExtensions =
+    "3GP 7Z AAC ACE AI AIF APK ARJ ASF AVI BIN BZ2 DEB DMG DOC DOCX EPUB EXE "
+    "FLAC FLV GZ GZIP IMG ISO LZH M4A M4V MKV MOV MP3 MP4 MPA MPE MPEG MPG MSI "
+    "MSU OGG OGV PDF PKG PLJ PPS PPT PPTX QT R0* RA RAR RM RMVB RPM SEA SIT SITX "
+    "TAR TORRENT TS VTT WAV WEBM WMA WMV XLS XLSX Z ZIP";
+
 // Targeted repair helper for legacy downloads.json files written with unescaped Windows backslashes
 // and unescaped HTTP ETag quotes ("etag": ""abc"").
 std::string sanitize_legacy_downloads_json(const std::string& raw) {
@@ -380,7 +386,8 @@ QueueManager& QueueManager::instance() {
     return mgr;
 }
 
-QueueManager::QueueManager() {
+QueueManager::QueueManager()
+    : intercept_extensions_(kDefaultInterceptExtensions) {
     main_queue_ = std::make_shared<DownloadQueue>("main_queue", "Main Download Queue", 2);
     queues_.push_back(main_queue_);
     storage_path_ = get_default_storage_path();
@@ -646,6 +653,92 @@ bool QueueManager::is_use_category_subfolders() const {
     return use_category_subfolders_.load(std::memory_order_relaxed);
 }
 
+const char* QueueManager::default_intercept_extensions() {
+    return kDefaultInterceptExtensions;
+}
+
+void QueueManager::set_intercept_extensions(const std::string& exts) {
+    // Normalize whitespace/comma/semicolon-separated tokens while preserving order and deduplicating
+    std::vector<std::string> tokens;
+    std::unordered_set<std::string> seen;
+    std::string cur;
+    auto flush = [&]() {
+        if (cur.empty()) return;
+        if (cur.front() == '.') cur.erase(0, 1);
+        for (char& c : cur) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        if (!cur.empty() && seen.insert(cur).second) {
+            tokens.push_back(cur);
+        }
+        cur.clear();
+    };
+    for (unsigned char ch : exts) {
+        if (ch <= 32 || ch == ',' || ch == ';') {
+            flush();
+        } else {
+            cur.push_back(static_cast<char>(ch));
+        }
+    }
+    flush();
+
+    std::string normalized;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        if (i > 0) normalized.push_back(' ');
+        normalized += tokens[i];
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    intercept_extensions_ = std::move(normalized);
+}
+
+std::string QueueManager::get_intercept_extensions() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return intercept_extensions_;
+}
+
+bool QueueManager::is_intercept_extension(const std::string& ext) const {
+    if (ext.empty()) return false;
+    std::string upper_ext = ext;
+    if (upper_ext.front() == '.') upper_ext.erase(0, 1);
+    if (upper_ext.empty()) return false;
+    for (char& c : upper_ext) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+
+    std::string list_copy;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        list_copy = intercept_extensions_;
+    }
+
+    std::string tok;
+    auto check_token = [&]() -> bool {
+        if (tok.empty()) return false;
+        if (tok.front() == '.') tok.erase(0, 1);
+        for (char& c : tok) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        bool matched = false;
+        if (!tok.empty() && tok.back() == '*') {
+            std::string prefix = tok.substr(0, tok.size() - 1);
+            matched = !prefix.empty() && upper_ext.rfind(prefix, 0) == 0;
+        } else {
+            matched = (upper_ext == tok);
+        }
+        tok.clear();
+        return matched;
+    };
+
+    for (unsigned char ch : list_copy) {
+        if (ch <= 32 || ch == ',' || ch == ';') {
+            if (check_token()) return true;
+        } else {
+            tok.push_back(static_cast<char>(ch));
+        }
+    }
+    return check_token();
+}
+
 std::string QueueManager::get_category_save_dir(const std::string& category) const {
     if (!is_use_category_subfolders()) {
         return get_default_save_dir();
@@ -873,6 +966,7 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
     bool gl_enabled = false;
     uint64_t gl_bps = 0;
     std::string save_dir;
+    std::string intercept_exts;
     std::vector<std::shared_ptr<DownloadQueue>> queues_copy;
 
     {
@@ -881,6 +975,7 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
         gl_enabled = global_limit_enabled_;
         gl_bps = global_limit_bytes_per_sec_;
         save_dir = default_save_dir_;
+        intercept_exts = intercept_extensions_;
         queues_copy = queues_;
     }
 
@@ -921,6 +1016,7 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"monitor_clipboard", monitor_clipboard_.load(std::memory_order_relaxed)},
             {"show_categories_sidebar", show_categories_sidebar_.load(std::memory_order_relaxed)},
             {"use_category_subfolders", use_category_subfolders_.load(std::memory_order_relaxed)},
+            {"intercept_extensions", intercept_exts},
             {"scheduler", {
                 {"enabled", sched.enabled},
                 {"start_hour", sched.start_hour},
@@ -1031,6 +1127,9 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         set_monitor_clipboard(monitor_clip);
         set_show_categories_sidebar(show_sidebar);
         set_use_category_subfolders(use_cat_folders);
+        if (s.contains("intercept_extensions") && s["intercept_extensions"].is_string()) {
+            set_intercept_extensions(s["intercept_extensions"].get<std::string>());
+        }
 
         if (main_queue_ && s.contains("scheduler") && s["scheduler"].is_object()) {
             const auto& scj = s["scheduler"];

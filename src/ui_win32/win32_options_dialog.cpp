@@ -218,6 +218,11 @@ LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 return 0;
             }
+            if (id == 603) { // Reset default intercepted file extensions
+                std::wstring wdef = sys::utf8_to_wide(QueueManager::default_intercept_extensions());
+                SetWindowTextW(state->hEditExts, wdef.c_str());
+                return 0;
+            }
             if (id == 601) { // Browse save directory
                 wchar_t szDir[MAX_PATH] = {0};
                 BROWSEINFOW bi = {};
@@ -252,6 +257,10 @@ LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (kb > 0) {
                         QueueManager::instance().set_global_speed_limit(static_cast<uint64_t>(kb) * 1024);
                     }
+                }
+                if (state->hEditExts) {
+                    std::string exts = get_window_text_utf8(state->hEditExts);
+                    QueueManager::instance().set_intercept_extensions(exts);
                 }
                 if (state->hEditSaveDir) {
                     std::string save_dir = get_window_text_utf8(state->hEditSaveDir);
@@ -573,13 +582,20 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
     SendMessageW(hLblExts, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     state.tab_controls[2].push_back(hLblExts);
 
-    const wchar_t* default_exts = L"3GP 7Z AAC ACE AI AIF APK ARJ ASF AVI BIN BZ2 DEB DMG DOC DOCX EPUB EXE FLAC FLV GZ GZIP IMG ISO LZH M4A M4V MKV MOV MP3 MP4 MPA MPE MPEG MPG MSI MSU OGG OGV PDF PKG PLJ PPS PPT PPTX QT R0* RA RAR RM RMVB RPM SEA SIT SITX TAR TORRENT TS VTT WAV WEBM WMA WMV XLS XLSX Z ZIP";
-    state.hEditExts = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", default_exts,
-        WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL,
+    std::wstring w_exts = sys::utf8_to_wide(QueueManager::instance().get_intercept_extensions());
+    state.hEditExts = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", w_exts.c_str(),
+        WS_CHILD | WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL,
         page_x, page_y + DpiHelper::scale(26, dpi), page_w, DpiHelper::scale(120, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hEditExts, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     state.tab_controls[2].push_back(state.hEditExts);
+
+    HWND hBtnResetExts = CreateWindowExW(0, L"BUTTON", L"Reset Defaults",
+        WS_CHILD | BS_PUSHBUTTON | WS_TABSTOP,
+        page_x, page_y + DpiHelper::scale(154, dpi), DpiHelper::scale(120, dpi), DpiHelper::scale(26, dpi),
+        hwnd, (HMENU)603, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hBtnResetExts, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    state.tab_controls[2].push_back(hBtnResetExts);
 
     // Tab 3: Save To
     HWND hLblSave = CreateWindowExW(0, L"STATIC", L"Default download directory:",

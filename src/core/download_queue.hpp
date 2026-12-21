@@ -183,6 +183,12 @@ public:
     void set_use_category_subfolders(bool enable);
     bool is_use_category_subfolders() const;
 
+    // Editable list of file extensions to auto-intercept (space-separated, supports trailing * wildcard e.g. R0*)
+    static const char* default_intercept_extensions();
+    void set_intercept_extensions(const std::string& exts);
+    std::string get_intercept_extensions() const;
+    bool is_intercept_extension(const std::string& ext) const;
+
     // Category folder lookup and collision-safe auto-destination path resolution
     std::string get_category_save_dir(const std::string& category) const;
     std::string resolve_auto_destination_path(const std::string& url,
@@ -231,6 +237,7 @@ private:
     std::vector<std::shared_ptr<DownloadQueue>> queues_;
     std::string storage_path_;
     std::string default_save_dir_;
+    std::string intercept_extensions_;
 
     SpeedLimiter global_speed_limiter_;
     bool global_limit_enabled_{false};

@@ -290,24 +290,18 @@ std::vector<std::string> parse_tonec_pos_args(const std::string& msg) {
 
 bool is_downloadable_extension(const std::string& ext) {
     if (ext.empty()) return false;
+    if (QueueManager::instance().is_intercept_extension(ext)) return true;
+    // Allow numbered split archives (R00-R99, A00-A99) only when matching pattern is present
     std::string upper_ext = ext;
     if (upper_ext.front() == '.') upper_ext.erase(0, 1);
-    for (char& c : upper_ext) c = static_cast<char>(std::toupper(c));
-
-    static const std::unordered_set<std::string> downloadable_exts = {
-        "3GP", "7Z", "AAC", "ACE", "AIF", "APK", "ARJ", "ASF", "AVI", "BIN", "BZ2",
-        "DEB", "DMG", "DOC", "DOCX", "EPUB", "EXE", "FLAC", "FLV", "GZ", "GZIP",
-        "IMG", "ISO", "LZH", "M4A", "M4V", "MKV", "MOV", "MP3", "MP4", "MPA",
-        "MPE", "MPEG", "MPG", "MSI", "MSU", "OGG", "OGV", "PDF", "PKG", "PLJ",
-        "PPS", "PPT", "PPTX", "QT", "RA", "RAR", "RM", "RMVB", "RPM", "SEA",
-        "SIT", "SITX", "TAR", "TORRENT", "TS", "VTT", "WAV", "WEBM", "WMA", "WMV",
-        "XLS", "XLSX", "Z", "ZIP"
-    };
-
-    if (downloadable_exts.count(upper_ext) > 0) return true;
+    for (char& c : upper_ext) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     if (upper_ext.length() == 3 && (upper_ext[0] == 'R' || upper_ext[0] == 'A') &&
-        std::isdigit(upper_ext[1]) && std::isdigit(upper_ext[2])) {
-        return true;
+        std::isdigit(static_cast<unsigned char>(upper_ext[1])) &&
+        std::isdigit(static_cast<unsigned char>(upper_ext[2]))) {
+        std::string cur = QueueManager::instance().get_intercept_extensions();
+        if (cur == QueueManager::default_intercept_extensions()) {
+            return true;
+        }
     }
     return false;
 }

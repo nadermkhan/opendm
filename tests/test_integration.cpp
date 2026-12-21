@@ -1342,6 +1342,46 @@ int main(int argc, char* argv[]) {
         std::cout << "  [PASS] Single download folder option persistence & resolution verified." << std::endl;
     }
 
+    // 30. Editable Intercept File Types Persistence & Matching
+    std::cout << "[Test 30] Editable Intercept File Types Persistence & Matching..." << std::endl;
+    {
+        fs::path cfg_dir = fs::temp_directory_path() / "opendm_filetypes_test";
+        std::error_code ec;
+        fs::remove_all(cfg_dir, ec);
+        fs::create_directories(cfg_dir, ec);
+
+        auto& qm = opendm::QueueManager::instance();
+        const std::string prev_storage = qm.get_storage_path();
+        const std::string prev_exts = qm.get_intercept_extensions();
+
+        assert(qm.is_intercept_extension("zip"));
+        assert(qm.is_intercept_extension("VTT"));
+        assert(qm.is_intercept_extension("r01"));
+
+        const std::string state_file = opendm::sys::path_to_utf8(cfg_dir / "downloads.json");
+        qm.clear_all();
+        qm.set_storage_path(state_file);
+        qm.set_intercept_extensions(".mp4, mkv; foo  FOO  r0*");
+        assert(qm.get_intercept_extensions() == "MP4 MKV FOO R0*");
+        assert(qm.is_intercept_extension("foo"));
+        assert(qm.is_intercept_extension("r09"));
+        assert(!qm.is_intercept_extension("zip"));
+        assert(qm.save_to_file(state_file));
+
+        qm.set_intercept_extensions(opendm::QueueManager::default_intercept_extensions());
+        assert(qm.is_intercept_extension("zip"));
+        assert(qm.load_from_file(state_file));
+        assert(qm.get_intercept_extensions() == "MP4 MKV FOO R0*");
+        assert(qm.is_intercept_extension("foo"));
+        assert(!qm.is_intercept_extension("zip"));
+
+        qm.clear_all();
+        qm.set_storage_path(prev_storage);
+        qm.set_intercept_extensions(prev_exts);
+        fs::remove_all(cfg_dir, ec);
+        std::cout << "  [PASS] Editable intercept file types persistence & matching verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }
