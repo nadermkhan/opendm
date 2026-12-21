@@ -614,6 +614,22 @@ bool QueueManager::is_minimize_to_tray() const {
     return minimize_to_tray_.load(std::memory_order_relaxed);
 }
 
+void QueueManager::set_launch_on_startup(bool enable) {
+    launch_on_startup_.store(enable, std::memory_order_relaxed);
+}
+
+bool QueueManager::is_launch_on_startup() const {
+    return launch_on_startup_.load(std::memory_order_relaxed);
+}
+
+void QueueManager::set_monitor_clipboard(bool enable) {
+    monitor_clipboard_.store(enable, std::memory_order_relaxed);
+}
+
+bool QueueManager::is_monitor_clipboard() const {
+    return monitor_clipboard_.load(std::memory_order_relaxed);
+}
+
 std::string QueueManager::get_category_save_dir(const std::string& category) const {
     const std::string cat = category.empty() ? "General" : category;
     fs::path cfg_path = sys::path_from_utf8(sys::get_appdata_dir_utf8()) / "category_paths.cfg";
@@ -880,7 +896,9 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"show_completion_dialog", show_completion_dialog_.load(std::memory_order_relaxed)},
             {"show_download_start_dialog", show_download_start_dialog_.load(std::memory_order_relaxed)},
             {"ui_font_scale_percent", ui_font_scale_percent_.load(std::memory_order_relaxed)},
-            {"minimize_to_tray", minimize_to_tray_.load(std::memory_order_relaxed)}
+            {"minimize_to_tray", minimize_to_tray_.load(std::memory_order_relaxed)},
+            {"launch_on_startup", launch_on_startup_.load(std::memory_order_relaxed)},
+            {"monitor_clipboard", monitor_clipboard_.load(std::memory_order_relaxed)}
         }},
         {"queues", std::move(queues_arr)}
     };
@@ -965,6 +983,8 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         bool show_start = s.value("show_download_start_dialog", true);
         int font_scale = s.value("ui_font_scale_percent", 115);
         bool min_tray = s.value("minimize_to_tray", true);
+        bool launch_startup = s.value("launch_on_startup", false);
+        bool monitor_clip = s.value("monitor_clipboard", true);
 
         if (main_queue_) main_queue_->set_max_concurrent(mconc);
         enable_global_speed_limit(gl_en);
@@ -974,6 +994,8 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         set_show_download_start_dialog(show_start);
         set_ui_font_scale_percent(font_scale);
         set_minimize_to_tray(min_tray);
+        set_launch_on_startup(launch_startup);
+        set_monitor_clipboard(monitor_clip);
     }
     default_max_connections_.store(std::clamp<size_t>(dmc, 1, 32), std::memory_order_relaxed);
 

@@ -167,6 +167,14 @@ public:
     void set_minimize_to_tray(bool enable);
     bool is_minimize_to_tray() const;
 
+    // Launch on OS startup preference (default false)
+    void set_launch_on_startup(bool enable);
+    bool is_launch_on_startup() const;
+
+    // Clipboard URL monitoring preference (default true)
+    void set_monitor_clipboard(bool enable);
+    bool is_monitor_clipboard() const;
+
     // Category folder lookup and collision-safe auto-destination path resolution
     std::string get_category_save_dir(const std::string& category) const;
     std::string resolve_auto_destination_path(const std::string& url,
@@ -224,6 +232,8 @@ private:
     std::atomic<bool> show_download_start_dialog_{true};
     std::atomic<int> ui_font_scale_percent_{115};
     std::atomic<bool> minimize_to_tray_{true};
+    std::atomic<bool> launch_on_startup_{false};
+    std::atomic<bool> monitor_clipboard_{true};
     mutable std::atomic<bool> dirty_{false};
 
     std::mutex teardown_mutex_;

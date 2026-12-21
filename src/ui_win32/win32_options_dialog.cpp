@@ -16,6 +16,98 @@ namespace win32 {
 
 namespace {
 
+constexpr const wchar_t* kStartupRunSubkey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr const wchar_t* kStartupValueName = L"OpenDM";
+
+std::wstring get_current_exe_quoted_wide() {
+    std::wstring buf(32768, L'\0');
+    DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    if (len == 0 || len >= buf.size()) {
+        return {};
+    }
+    buf.resize(len);
+    return L"\"" + buf + L"\"";
+}
+
+bool is_windows_startup_enabled() {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kStartupRunSubkey, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD type = 0;
+    DWORD size = 0;
+    LONG rc = RegQueryValueExW(hKey, kStartupValueName, nullptr, &type, nullptr, &size);
+    bool enabled = false;
+    if (rc == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && size >= sizeof(wchar_t)) {
+        std::wstring buf(size / sizeof(wchar_t) + 1, L'\0');
+        DWORD read_size = size;
+        if (RegQueryValueExW(hKey, kStartupValueName, nullptr, &type,
+                             reinterpret_cast<LPBYTE>(buf.data()), &read_size) == ERROR_SUCCESS) {
+            size_t nul = buf.find(L'\0');
+            if (nul != std::wstring::npos) buf.resize(nul);
+            enabled = !buf.empty();
+        }
+    }
+    RegCloseKey(hKey);
+    return enabled;
+}
+
+bool set_windows_startup_enabled(bool enable, std::string& out_err) {
+    if (enable) {
+        std::wstring cmd = get_current_exe_quoted_wide();
+        if (cmd.empty()) {
+            out_err = "Could not determine the OpenDM executable path.";
+            return false;
+        }
+        HKEY hKey = nullptr;
+        LONG rc = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            kStartupRunSubkey,
+            0,
+            nullptr,
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            nullptr,
+            &hKey,
+            nullptr);
+        if (rc != ERROR_SUCCESS) {
+            out_err = "Failed to open Windows startup registry key (error " + std::to_string(rc) + ").";
+            return false;
+        }
+        DWORD bytes = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+        rc = RegSetValueExW(
+            hKey,
+            kStartupValueName,
+            0,
+            REG_SZ,
+            reinterpret_cast<const BYTE*>(cmd.c_str()),
+            bytes);
+        RegCloseKey(hKey);
+        if (rc != ERROR_SUCCESS) {
+            out_err = "Failed to write Windows startup registry entry (error " + std::to_string(rc) + ").";
+            return false;
+        }
+        return true;
+    }
+
+    HKEY hKey = nullptr;
+    LONG rc = RegOpenKeyExW(HKEY_CURRENT_USER, kStartupRunSubkey, 0, KEY_SET_VALUE, &hKey);
+    if (rc == ERROR_FILE_NOT_FOUND) {
+        return true;
+    }
+    if (rc != ERROR_SUCCESS) {
+        out_err = "Failed to open Windows startup registry key (error " + std::to_string(rc) + ").";
+        return false;
+    }
+    rc = RegDeleteValueW(hKey, kStartupValueName);
+    RegCloseKey(hKey);
+    if (rc != ERROR_SUCCESS && rc != ERROR_FILE_NOT_FOUND) {
+        out_err = "Failed to remove Windows startup registry entry (error " + std::to_string(rc) + ").";
+        return false;
+    }
+    return true;
+}
+
 std::string get_default_downloads_dir() {
     std::string configured = QueueManager::instance().get_default_save_dir();
     if (!configured.empty()) return configured;
@@ -153,6 +245,20 @@ LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         QueueManager::instance().set_default_save_dir(save_dir);
                     }
                 }
+                if (state->hChkStartup) {
+                    bool launch_startup = (SendMessageW(state->hChkStartup, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    std::string startup_err;
+                    if (set_windows_startup_enabled(launch_startup, startup_err)) {
+                        QueueManager::instance().set_launch_on_startup(launch_startup);
+                    } else {
+                        std::wstring err = sys::utf8_to_wide(startup_err);
+                        MessageBoxW(hwnd, err.c_str(), L"OpenDM Startup Setting", MB_OK | MB_ICONWARNING);
+                    }
+                }
+                if (state->hChkClipboard) {
+                    bool monitor_clipboard = (SendMessageW(state->hChkClipboard, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    QueueManager::instance().set_monitor_clipboard(monitor_clipboard);
+                }
                 if (state->hChkShowComplete) {
                     bool show_complete = (SendMessageW(state->hChkShowComplete, BM_GETCHECK, 0, 0) == BST_CHECKED);
                     QueueManager::instance().set_show_completion_dialog(show_complete);
@@ -260,16 +366,21 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
 
     // Tab 0: General
     state.hChkStartup = CreateWindowExW(0, L"BUTTON", L"Launch OpenDM on Windows startup",
-        WS_CHILD | BS_AUTOCHECKBOX, page_x, page_y, page_w, DpiHelper::scale(22, dpi),
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y, page_w, DpiHelper::scale(22, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hChkStartup, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    if (is_windows_startup_enabled()) {
+        SendMessageW(state.hChkStartup, BM_SETCHECK, BST_CHECKED, 0);
+    }
     state.tab_controls[0].push_back(state.hChkStartup);
 
     state.hChkClipboard = CreateWindowExW(0, L"BUTTON", L"Automatically monitor clipboard for downloadable URLs",
-        WS_CHILD | BS_AUTOCHECKBOX, page_x, page_y + DpiHelper::scale(28, dpi), page_w, DpiHelper::scale(22, dpi),
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP, page_x, page_y + DpiHelper::scale(28, dpi), page_w, DpiHelper::scale(22, dpi),
         hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hChkClipboard, WM_SETFONT, (WPARAM)state.hFont, TRUE);
-    SendMessageW(state.hChkClipboard, BM_SETCHECK, BST_CHECKED, 0);
+    if (QueueManager::instance().is_monitor_clipboard()) {
+        SendMessageW(state.hChkClipboard, BM_SETCHECK, BST_CHECKED, 0);
+    }
     state.tab_controls[0].push_back(state.hChkClipboard);
 
     state.hChkShowComplete = CreateWindowExW(0, L"BUTTON", L"Show \"Download complete\" dialog",

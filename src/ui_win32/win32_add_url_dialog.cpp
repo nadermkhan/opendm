@@ -1,6 +1,7 @@
 #include "win32_add_url_dialog.hpp"
 #include "win32_dialogs_common.hpp"
 #include "dpi_helper.hpp"
+#include "../core/download_queue.hpp"
 #include "../core/win32_unicode.hpp"
 #include <commctrl.h>
 #include <vector>
@@ -202,7 +203,7 @@ AddUrlResult Win32AddUrlDialog::show(HWND parent, const std::string& default_url
 
     // Initial URL
     std::string initial_url = default_url;
-    if (initial_url.empty()) {
+    if (initial_url.empty() && QueueManager::instance().is_monitor_clipboard()) {
         initial_url = get_clipboard_url();
     }
     if (!initial_url.empty()) {

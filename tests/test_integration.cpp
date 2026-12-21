@@ -1145,6 +1145,43 @@ int main(int argc, char* argv[]) {
         std::cout << "  [PASS] Minimize-to-tray preference persistence verified." << std::endl;
     }
 
+    // 25. Startup & Clipboard Monitoring Preferences Persistence
+    std::cout << "[Test 25] Startup & Clipboard Monitoring Preferences Persistence..." << std::endl;
+    {
+        fs::path cfg_dir = fs::temp_directory_path() / "opendm_startup_clip_pref_test";
+        std::error_code ec;
+        fs::remove_all(cfg_dir, ec);
+        fs::create_directories(cfg_dir, ec);
+
+        auto& qm = opendm::QueueManager::instance();
+        const std::string prev_storage = qm.get_storage_path();
+        const bool prev_startup = qm.is_launch_on_startup();
+        const bool prev_clip = qm.is_monitor_clipboard();
+
+        assert(prev_startup == false);
+        assert(prev_clip == true);
+
+        const std::string state_file = opendm::sys::path_to_utf8(cfg_dir / "downloads.json");
+        qm.clear_all();
+        qm.set_storage_path(state_file);
+        qm.set_launch_on_startup(true);
+        qm.set_monitor_clipboard(false);
+        assert(qm.save_to_file(state_file));
+
+        qm.set_launch_on_startup(false);
+        qm.set_monitor_clipboard(true);
+        assert(qm.load_from_file(state_file));
+        assert(qm.is_launch_on_startup() == true);
+        assert(qm.is_monitor_clipboard() == false);
+
+        qm.clear_all();
+        qm.set_storage_path(prev_storage);
+        qm.set_launch_on_startup(prev_startup);
+        qm.set_monitor_clipboard(prev_clip);
+        fs::remove_all(cfg_dir, ec);
+        std::cout << "  [PASS] Startup & clipboard monitoring preferences persistence verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }
