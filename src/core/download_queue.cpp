@@ -638,7 +638,18 @@ bool QueueManager::is_show_categories_sidebar() const {
     return show_categories_sidebar_.load(std::memory_order_relaxed);
 }
 
+void QueueManager::set_use_category_subfolders(bool enable) {
+    use_category_subfolders_.store(enable, std::memory_order_relaxed);
+}
+
+bool QueueManager::is_use_category_subfolders() const {
+    return use_category_subfolders_.load(std::memory_order_relaxed);
+}
+
 std::string QueueManager::get_category_save_dir(const std::string& category) const {
+    if (!is_use_category_subfolders()) {
+        return get_default_save_dir();
+    }
     const std::string cat = category.empty() ? "General" : category;
     fs::path cfg_path = sys::path_from_utf8(sys::get_appdata_dir_utf8()) / "category_paths.cfg";
     std::ifstream in(cfg_path, std::ios::binary);
@@ -909,6 +920,7 @@ bool QueueManager::save_to_file(const std::string& filepath) const {
             {"launch_on_startup", launch_on_startup_.load(std::memory_order_relaxed)},
             {"monitor_clipboard", monitor_clipboard_.load(std::memory_order_relaxed)},
             {"show_categories_sidebar", show_categories_sidebar_.load(std::memory_order_relaxed)},
+            {"use_category_subfolders", use_category_subfolders_.load(std::memory_order_relaxed)},
             {"scheduler", {
                 {"enabled", sched.enabled},
                 {"start_hour", sched.start_hour},
@@ -1005,6 +1017,7 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         bool launch_startup = s.value("launch_on_startup", false);
         bool monitor_clip = s.value("monitor_clipboard", true);
         bool show_sidebar = s.value("show_categories_sidebar", true);
+        bool use_cat_folders = s.value("use_category_subfolders", true);
 
         if (main_queue_) main_queue_->set_max_concurrent(mconc);
         enable_global_speed_limit(gl_en);
@@ -1017,6 +1030,7 @@ bool QueueManager::load_from_file(const std::string& filepath) {
         set_launch_on_startup(launch_startup);
         set_monitor_clipboard(monitor_clip);
         set_show_categories_sidebar(show_sidebar);
+        set_use_category_subfolders(use_cat_folders);
 
         if (main_queue_ && s.contains("scheduler") && s["scheduler"].is_object()) {
             const auto& scj = s["scheduler"];

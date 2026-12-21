@@ -1294,6 +1294,54 @@ int main(int argc, char* argv[]) {
         std::cout << "  [PASS] SiteGrabber normalization, resolution & HTML extraction verified." << std::endl;
     }
 
+    // 29. Single Download Folder (Disable Category Subfolders) Persistence & Resolution
+    std::cout << "[Test 29] Single Download Folder Option Persistence & Resolution..." << std::endl;
+    {
+        fs::path cfg_dir = fs::temp_directory_path() / "opendm_single_folder_test";
+        std::error_code ec;
+        fs::remove_all(cfg_dir, ec);
+        fs::create_directories(cfg_dir, ec);
+
+        auto& qm = opendm::QueueManager::instance();
+        const std::string prev_storage = qm.get_storage_path();
+        const std::string prev_dir = qm.get_default_save_dir();
+        const bool prev_sub = qm.is_use_category_subfolders();
+
+        assert(prev_sub == true);
+        const std::string root_dir = opendm::sys::path_to_utf8(cfg_dir / "AllDownloads");
+        const std::string state_file = opendm::sys::path_to_utf8(cfg_dir / "downloads.json");
+        qm.clear_all();
+        qm.set_storage_path(state_file);
+        qm.set_default_save_dir(root_dir);
+
+        // With category subfolders enabled, category path resolution is active (may use category_paths.cfg or root/Video)
+        qm.set_use_category_subfolders(true);
+        assert(!qm.get_category_save_dir("Video").empty());
+        assert(qm.get_category_save_dir("Video") != root_dir);
+
+        // With category subfolders disabled, all categories resolve directly to root_dir (ignoring category_paths.cfg)
+        qm.set_use_category_subfolders(false);
+        assert(qm.get_category_save_dir("Video") == root_dir);
+        assert(qm.get_category_save_dir("Compressed") == root_dir);
+        assert(qm.get_category_save_dir("Programs") == root_dir);
+
+        std::string resolved = qm.resolve_auto_destination_path(
+            "https://example.com/movie.mp4", "movie.mp4", "Video");
+        assert(resolved == opendm::sys::path_to_utf8(fs::path(root_dir) / "movie.mp4"));
+
+        assert(qm.save_to_file(state_file));
+        qm.set_use_category_subfolders(true);
+        assert(qm.load_from_file(state_file));
+        assert(qm.is_use_category_subfolders() == false);
+
+        qm.clear_all();
+        qm.set_storage_path(prev_storage);
+        qm.set_default_save_dir(prev_dir);
+        qm.set_use_category_subfolders(prev_sub);
+        fs::remove_all(cfg_dir, ec);
+        std::cout << "  [PASS] Single download folder option persistence & resolution verified." << std::endl;
+    }
+
     std::cout << "All Subsystem Integration tests passed!" << std::endl;
     return 0;
 }

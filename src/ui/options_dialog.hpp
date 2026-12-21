@@ -38,6 +38,7 @@ private:
     // Category widgets
     GtkWidget* cat_combo_{nullptr};
     GtkWidget* cat_path_entry_{nullptr};
+    GtkWidget* chk_use_category_folders_{nullptr};
 
     // Connection widgets
     GtkWidget* spin_connections_{nullptr};

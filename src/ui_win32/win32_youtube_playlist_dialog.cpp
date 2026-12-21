@@ -45,9 +45,7 @@ struct PlaylistDialogState {
 };
 
 std::string default_category_dir(bool is_audio) {
-    std::string base = QueueManager::instance().get_default_save_dir();
-    if (base.empty()) base = sys::get_downloads_dir_utf8();
-    return sys::path_to_utf8(sys::path_from_utf8(base) / (is_audio ? "Music" : "Video"));
+    return QueueManager::instance().get_category_save_dir(is_audio ? "Music" : "Video");
 }
 
 void update_selected_summary(PlaylistDialogState* state) {

@@ -352,11 +352,8 @@ LRESULT CALLBACK DownloadInfoWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                         }
                     }
 
-                    std::string root = get_default_downloads_dir();
-                    fs::path dp = (state->result.info.category == "General")
-                        ? sys::path_from_utf8(root)
-                        : (sys::path_from_utf8(root) / sys::path_from_utf8(state->result.info.category));
-                    std::string new_dir = sys::path_to_utf8(dp);
+                    std::string new_dir = QueueManager::instance().get_category_save_dir(state->result.info.category);
+                    fs::path dp = sys::path_from_utf8(new_dir);
                     state->result.info.destination_dir = new_dir;
                     fs::path full_p = dp / sys::path_from_utf8(state->result.info.filename);
                     state->result.info.save_as_path = sys::path_to_utf8(full_p);
@@ -508,9 +505,7 @@ DownloadInfoResult Win32DownloadInfoDialog::show(HWND parent, const DownloadProm
         state.result.info.category = QueueManager::detect_category(state.result.info.filename);
     }
     if (state.result.info.destination_dir.empty()) {
-        std::string root = get_default_downloads_dir();
-        fs::path dp = (state.result.info.category == "General") ? fs::path(utf8_to_wide(root)) : (fs::path(utf8_to_wide(root)) / utf8_to_wide(state.result.info.category));
-        state.result.info.destination_dir = wide_to_utf8(dp.wstring());
+        state.result.info.destination_dir = QueueManager::instance().get_category_save_dir(state.result.info.category);
     }
     if (state.result.info.save_as_path.empty()) {
         fs::path sp = fs::path(utf8_to_wide(state.result.info.destination_dir)) / utf8_to_wide(state.result.info.filename);
@@ -811,9 +806,7 @@ bool Win32DownloadInfoDialog::save_snapshot(HWND parent, const DownloadPromptInf
         state.result.info.category = QueueManager::detect_category(state.result.info.filename);
     }
     if (state.result.info.destination_dir.empty()) {
-        std::string root = get_default_downloads_dir();
-        fs::path dp = (state.result.info.category == "General") ? fs::path(utf8_to_wide(root)) : (fs::path(utf8_to_wide(root)) / utf8_to_wide(state.result.info.category));
-        state.result.info.destination_dir = wide_to_utf8(dp.wstring());
+        state.result.info.destination_dir = QueueManager::instance().get_category_save_dir(state.result.info.category);
     }
     if (state.result.info.save_as_path.empty()) {
         fs::path sp = fs::path(utf8_to_wide(state.result.info.destination_dir)) / utf8_to_wide(state.result.info.filename);

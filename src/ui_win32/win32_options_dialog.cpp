@@ -141,6 +141,7 @@ struct OptionsDialogState {
     // Save To tab controls
     HWND hEditSaveDir{nullptr};
     HWND hBtnBrowse{nullptr};
+    HWND hChkUseCategoryFolders{nullptr};
 
     // Scheduler tab controls
     HWND hChkSchedEnabled{nullptr};
@@ -257,6 +258,10 @@ LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (!save_dir.empty()) {
                         QueueManager::instance().set_default_save_dir(save_dir);
                     }
+                }
+                if (state->hChkUseCategoryFolders) {
+                    bool use_sub = (SendMessageW(state->hChkUseCategoryFolders, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    QueueManager::instance().set_use_category_subfolders(use_sub);
                 }
                 if (state->hChkStartup) {
                     bool launch_startup = (SendMessageW(state->hChkStartup, BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -598,6 +603,25 @@ void Win32OptionsDialog::show(HWND parent, int initial_tab) {
         hwnd, (HMENU)601, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state.hBtnBrowse, WM_SETFONT, (WPARAM)state.hFont, TRUE);
     state.tab_controls[3].push_back(state.hBtnBrowse);
+
+    state.hChkUseCategoryFolders = CreateWindowExW(0, L"BUTTON",
+        L"Organize downloads into category subfolders (Video, Music, etc.)",
+        WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP,
+        page_x, page_y + DpiHelper::scale(64, dpi), page_w, DpiHelper::scale(24, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(state.hChkUseCategoryFolders, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    if (QueueManager::instance().is_use_category_subfolders()) {
+        SendMessageW(state.hChkUseCategoryFolders, BM_SETCHECK, BST_CHECKED, 0);
+    }
+    state.tab_controls[3].push_back(state.hChkUseCategoryFolders);
+
+    HWND hLblSaveHint = CreateWindowExW(0, L"STATIC",
+        L"Uncheck to save all downloaded files directly in the folder above.",
+        WS_CHILD,
+        page_x, page_y + DpiHelper::scale(92, dpi), page_w, DpiHelper::scale(22, dpi),
+        hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(hLblSaveHint, WM_SETFONT, (WPARAM)state.hFont, TRUE);
+    state.tab_controls[3].push_back(hLblSaveHint);
 
     // Tab 4: Scheduler
     SchedulerConfig sched = QueueManager::instance().get_main_queue().get_scheduler();

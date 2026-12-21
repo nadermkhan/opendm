@@ -216,6 +216,14 @@ GtkWidget* OptionsDialog::build_categories_tab() {
     GtkWidget* btn_browse = gtk_button_new_with_label("Browse...");
     gtk_grid_attach(GTK_GRID(grid), btn_browse, 2, 1, 1, 1);
 
+    chk_use_category_folders_ = gtk_check_button_new_with_label(
+        "Organize downloads into category subfolders (Video, Music, etc.)");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(chk_use_category_folders_),
+        QueueManager::instance().is_use_category_subfolders() ? TRUE : FALSE);
+    gtk_widget_set_tooltip_text(chk_use_category_folders_,
+        "Uncheck to save all downloaded files directly in your default download folder");
+    gtk_box_append(GTK_BOX(vbox), chk_use_category_folders_);
+
     // Initialize with first category
     std::string init_cat = kCategories[0];
     gtk_editable_set_text(GTK_EDITABLE(cat_path_entry_), DownloadInfoDialog::load_category_dir(init_cat).c_str());
@@ -507,13 +515,22 @@ void OptionsDialog::on_save_clicked() {
         }
     }
 
-    // 1. Save selected category path
+    // 1. Save category subfolder preference & selected category path
+    bool use_cat_folders = true;
+    if (chk_use_category_folders_) {
+        use_cat_folders = gtk_check_button_get_active(GTK_CHECK_BUTTON(chk_use_category_folders_));
+        QueueManager::instance().set_use_category_subfolders(use_cat_folders);
+    }
     guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(cat_combo_));
     if (kCategories[sel]) {
         std::string cat = kCategories[sel];
         const char* p = gtk_editable_get_text(GTK_EDITABLE(cat_path_entry_));
         if (p && *p) {
-            DownloadInfoDialog::save_category_dir(cat, p);
+            if (!use_cat_folders) {
+                QueueManager::instance().set_default_save_dir(p);
+            } else {
+                DownloadInfoDialog::save_category_dir(cat, p);
+            }
         }
     }
 
