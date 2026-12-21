@@ -56,6 +56,9 @@ class MockNode {
   get firstChild() {
     return this.children[0] || null;
   }
+  get lastChild() {
+    return this.children[this.children.length - 1] || null;
+  }
   setAttribute(k, v) {
     this.attributes[k] = v;
   }
@@ -407,7 +410,45 @@ setTimeout(() => {
         const menuLabels = menu.children.map((c) => c.children[0]?.textContent || "");
         assert(menuLabels.some((l) => l.includes("podcast_ep1.mp3")), "Menu must include <audio><source> MP3 track");
         console.log("[PASS] Compact <audio> hover & docked webpage audio panel verified");
-        console.log("All OpenDM Media Hover Panel tests passed!");
+
+        // Issue #10: Facebook-style late overlay stacking, pointerdown stopPropagation & VTT <track> subtitle detection
+        const fbOverlay = new MockNode("DIV");
+        mockDoc.body.appendChild(fbOverlay);
+        const fbVideo = new MockNode("VIDEO");
+        fbVideo.currentSrc = "https://video.fbcdn.net/v/sample.mp4";
+        fbVideo._rect = { top: 100, bottom: 500, left: 100, right: 800, width: 700, height: 400 };
+        const vttTrack = new MockNode("TRACK");
+        vttTrack.src = "https://cdn.example.com/subs/vietsub.vtt";
+        vttTrack.setAttribute("srclang", "vi");
+        vttTrack.setAttribute("label", "Vietnamese");
+        fbVideo.appendChild(vttTrack);
+        mockDoc.body.appendChild(fbVideo);
+
+        let stoppedPointer = false;
+        panel.dispatch("pointerdown", { stopPropagation: () => { stoppedPointer = true; } });
+        assert.strictEqual(stoppedPointer, true, "panel must stop pointerdown propagation to host page");
+
+        setTimeout(() => {
+          menu.style.display = "none";
+          mockDoc.dispatch("mousemove", {
+            clientX: 300,
+            clientY: 250,
+            composedPath: () => [fbVideo, mockDoc.body],
+          });
+          assert.strictEqual(
+            mockDoc.body.children[mockDoc.body.children.length - 1],
+            host,
+            "Host must be moved to end of body so it stays clickable above late Facebook overlays"
+          );
+          bar.dispatch("click", { stopPropagation: () => {} });
+          const fbMenuLabels = menu.children.map((c) => c.children[0]?.textContent || "");
+          assert(
+            fbMenuLabels.some((l) => l.includes("vietsub.vtt")),
+            "Menu must list <track> .vtt subtitle files"
+          );
+          console.log("[PASS] Facebook overlay stacking, pointer isolation & VTT <track> subtitles verified");
+          console.log("All OpenDM Media Hover Panel tests passed!");
+        }, 75);
       }, 75);
     }, 30);
   }, 20);

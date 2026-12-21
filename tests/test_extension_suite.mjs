@@ -16,7 +16,9 @@ import {
   isYouTubePlaylistUrl,
   isYouTubePrivateAccountListId,
   isYouTubePurePlaylistUrl,
+  isExpiringSignedUrl,
   parseContentDisposition,
+  selectPreferredDownloadUrl,
   shouldInterceptDownload,
 } from "../extension/src/shared/filter_rules.js";
 import { buildInterceptDownload, buildPromptYouTubePlaylist } from "../extension/src/shared/protocol.js";
@@ -353,4 +355,57 @@ test("install_native_host.sh writes both legacy and XDG Firefox native messaging
   assert.equal(xdgManifest.path, fakeHost);
   assert.equal(dotConfigManifest.path, fakeHost);
   assert.deepEqual(xdgManifest.allowed_extensions, ["extension@opendm.org"]);
+});
+
+test("Issue #10: signed GitHub redirect preservation, VTT subtitles, and streaming playlist classification", () => {
+  // 1. Keep canonical GitHub release URL instead of ephemeral release-assets Azure SAS URL
+  const ghReleaseUrl =
+    "https://github.com/org/repo/releases/download/v9.3.10/Euro-Office-DesktopEditors-9.3.10-0-windows-x64.zip";
+  const ghSasUrl =
+    "https://release-assets.githubusercontent.com/github-production-release-asset/1078459577/96c7e8a4?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-12-20T07:19:56Z&sig=abc123&rscd=attachment;+filename=Euro-Office-DesktopEditors-9.3.10-0-windows-x64.zip";
+  assert.equal(isExpiringSignedUrl(ghSasUrl), true);
+  assert.equal(isExpiringSignedUrl(ghReleaseUrl), false);
+  assert.equal(selectPreferredDownloadUrl(ghReleaseUrl, ghSasUrl), ghReleaseUrl);
+  assert.equal(
+    selectPreferredDownloadUrl("https://example.com/dl", "https://cdn.example.com/file.zip"),
+    "https://cdn.example.com/file.zip"
+  );
+
+  // 2. Subtitle (.vtt / .srt / text/vtt) interception and media panel classification
+  assert.equal(
+    shouldInterceptDownload({
+      url: "https://cdn.example.com/subs/vi.vtt",
+      contentType: "text/plain",
+      settings: DEFAULT_SETTINGS,
+    }).intercept,
+    true
+  );
+  const vttMedia = classifyMediaResponse({
+    url: "https://cdn.example.com/subs/vi.vtt",
+    contentType: "text/vtt",
+    contentLength: 1024,
+  });
+  assert(vttMedia && vttMedia.isSubtitle === true && vttMedia.isAudio === false && vttMedia.ext === "vtt");
+
+  const srtMedia = classifyMediaResponse({
+    url: "https://cdn.example.com/subs/en.srt",
+    contentType: "text/plain",
+    contentLength: 512,
+  });
+  assert(srtMedia && srtMedia.isSubtitle === true && srtMedia.ext === "srt");
+
+  // 3. HLS playlist served with text/plain or video/x-mpegurl
+  const hlsText = classifyMediaResponse({
+    url: "https://cdn.example.com/stream/master.m3u8",
+    contentType: "text/plain",
+  });
+  assert(hlsText && hlsText.isPlaylist === true && hlsText.ext === "m3u8");
+  assert.equal(
+    shouldInterceptDownload({
+      url: "https://cdn.example.com/stream/master.m3u8",
+      contentType: "text/plain",
+      settings: DEFAULT_SETTINGS,
+    }).intercept,
+    false
+  );
 });

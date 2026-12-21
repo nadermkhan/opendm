@@ -280,17 +280,18 @@ function renderMediaList(items, isYouTube) {
   }
 
   for (const item of items) {
-    const isAudio = Boolean(item.isAudio || item.is_audio);
-    const defaultExt = isAudio ? "MP3" : "MP4";
+    const isSubtitle = Boolean(item.isSubtitle || item.is_subtitle);
+    const isAudio = !isSubtitle && Boolean(item.isAudio || item.is_audio);
+    const defaultExt = isSubtitle ? "VTT" : isAudio ? "MP3" : "MP4";
     const extUpper = (item.ext || defaultExt).toUpperCase();
     const label =
       item.label ||
       item.filename ||
-      `${extUpper} ${isAudio ? "Audio" : "Stream"}`;
+      `${extUpper} ${isSubtitle ? "Subtitle" : isAudio ? "Audio" : "Stream"}`;
     const sizeText = item.size_str || formatBytes(item.size);
     const subtitle =
-      [isAudio ? "Audio" : "", sizeText].filter(Boolean).join(" • ") ||
-      "Detected stream";
+      [isSubtitle ? "Subtitle" : isAudio ? "Audio" : "", sizeText].filter(Boolean).join(" • ") ||
+      (isSubtitle ? "Subtitle track" : "Detected stream");
     list.appendChild(
       createMediaRow({
         title: label,

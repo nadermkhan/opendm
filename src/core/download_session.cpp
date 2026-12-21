@@ -44,6 +44,47 @@ bool is_yt_url_expired_or_missing(const std::string& target_url, int64_t margin_
     return false;
 }
 
+bool is_signed_url_expired(const std::string& target_url) {
+    if (target_url.empty()) return false;
+    const int64_t now_ts = static_cast<int64_t>(std::time(nullptr));
+
+    // Azure Blob SAS expiry: se=2026-12-20T07:19:56Z (may be URL-encoded as %3A)
+    static const std::regex sas_se_rx(R"((?:[?&])se=(\d{4})-(\d{2})-(\d{2})T(\d{2})(?::|%3A)(\d{2})(?::|%3A)(\d{2})Z)",
+                                      std::regex::icase);
+    std::smatch m;
+    if (std::regex_search(target_url, m, sas_se_rx) && m.size() >= 7) {
+        try {
+            std::tm tm{};
+            tm.tm_year = std::stoi(m[1].str()) - 1900;
+            tm.tm_mon = std::stoi(m[2].str()) - 1;
+            tm.tm_mday = std::stoi(m[3].str());
+            tm.tm_hour = std::stoi(m[4].str());
+            tm.tm_min = std::stoi(m[5].str());
+            tm.tm_sec = std::stoi(m[6].str());
+#ifdef _WIN32
+            int64_t exp_ts = static_cast<int64_t>(_mkgmtime(&tm));
+#else
+            int64_t exp_ts = static_cast<int64_t>(timegm(&tm));
+#endif
+            if (exp_ts > 0 && now_ts >= exp_ts) return true;
+        } catch (...) {}
+    }
+
+    // Epoch-based expiry params used by S3/CloudFront/CDNs (Expires=, expire=)
+    static const std::regex epoch_exp_rx(R"((?:[?&])(?:Expires|expire)=(\d+))", std::regex::icase);
+    if (std::regex_search(target_url, m, epoch_exp_rx) && m.size() > 1) {
+        try {
+            int64_t exp_ts = std::stoll(m[1].str());
+            if (exp_ts > 0 && now_ts >= exp_ts) return true;
+        } catch (...) {}
+    }
+    return false;
+}
+
+bool is_weak_etag(const std::string& etag) {
+    return etag.size() >= 2 && (etag[0] == 'W' || etag[0] == 'w') && etag[1] == '/';
+}
+
 struct AttemptHeaderState {
     long last_status{0};
     bool has_content_range{false};
@@ -1290,7 +1331,8 @@ bool DownloadSession::resolve_youtube_lazy_streams(bool force_refresh, std::stri
 }
 
 void DownloadSession::run_session() {
-    const int max_jit_attempts = has_youtube_lazy_source() ? 3 : 1;
+    const int max_jit_attempts = has_youtube_lazy_source() ? 3 : 2;
+    bool tried_origin_url_fallback = false;
 
     for (int jit_attempt = 0; jit_attempt < max_jit_attempts; ++jit_attempt) {
         if (has_youtube_lazy_source()) {
@@ -1365,6 +1407,30 @@ void DownloadSession::run_session() {
                 (probe_http_code == 403 || probe_http_code == 410) &&
                 jit_attempt + 1 < max_jit_attempts) {
                 continue;
+            }
+            // If a redirected/signed CDN URL (e.g. GitHub release-assets Azure SAS) expired or became invalid,
+            // clear effective_url_ and re-probe the original canonical url_ to obtain a fresh redirect.
+            if (!has_youtube_lazy_source() && !tried_origin_url_fallback &&
+                (probe_http_code == 400 || probe_http_code == 401 || probe_http_code == 403 ||
+                 probe_http_code == 404 || probe_http_code == 410)) {
+                bool had_distinct_effective = false;
+                {
+                    std::lock_guard<std::mutex> lock(meta_mutex_);
+                    if (!effective_url_.empty() && effective_url_ != url_) {
+                        effective_url_.clear();
+                        had_distinct_effective = true;
+                    }
+                }
+                if (had_distinct_effective && jit_attempt + 1 < max_jit_attempts) {
+                    tried_origin_url_fallback = true;
+                    continue;
+                }
+            }
+            if ((probe_http_code == 401 || probe_http_code == 403 || probe_http_code == 410) &&
+                is_signed_url_expired(url_)) {
+                std::lock_guard<std::mutex> lock(meta_mutex_);
+                last_error_ = "Signed download link expired (HTTP " + std::to_string(probe_http_code) +
+                              "). Refresh the download link from the source page to resume.";
             }
             status_ = SessionStatus::ERROR;
             update_speed_and_eta();
@@ -1581,7 +1647,12 @@ void DownloadSession::download_chunk_worker(int initial_chunk_id) {
         target_url = !effective_url_.empty() ? effective_url_ : url_;
         headers_copy = custom_headers_;
         userpwd_copy = auth_userpwd_;
-        if_range_val = !etag_.empty() ? etag_ : last_modified_;
+        // RFC 9110 §13.1.5: weak ETags (W/"...") MUST NOT be used in If-Range
+        if (!etag_.empty() && !is_weak_etag(etag_)) {
+            if_range_val = etag_;
+        } else {
+            if_range_val = last_modified_;
+        }
         lazy_yt = !yt_video_id_.empty();
     }
 
@@ -1803,7 +1874,7 @@ void DownloadSession::download_chunk_worker(int initial_chunk_id) {
                     retry_count++;
                 }
 
-                if (using_effective_url && (http_code == 400 || http_code == 403 || http_code == 404 || http_code == 410)) {
+                if (using_effective_url && (http_code == 400 || http_code == 401 || http_code == 403 || http_code == 404 || http_code == 410)) {
                     if (lazy_yt && (http_code == 403 || http_code == 410)) {
                         // Never fall back to watch HTML url_ on lazy YouTube sessions; abort worker for JIT refresh
                         last_worker_http_code_.store(http_code);
@@ -1820,7 +1891,7 @@ void DownloadSession::download_chunk_worker(int initial_chunk_id) {
                     }
                     curl_easy_setopt(curl, CURLOPT_URL, url_.c_str());
                     if (retry_count > 1) retry_count = 1;
-                } else if (!using_effective_url && (http_code == 403 || http_code == 404 || http_code == 410) && retry_count >= 2) {
+                } else if (!using_effective_url && (http_code == 401 || http_code == 403 || http_code == 404 || http_code == 410) && retry_count >= 2) {
                     last_worker_http_code_.store(http_code);
                     std::lock_guard<std::mutex> lock(meta_mutex_);
                     last_error_ = "HTTP error code: " + std::to_string(http_code);

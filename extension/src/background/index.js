@@ -375,13 +375,15 @@ ext.runtime?.onMessage?.addListener((msg, sender, sendResponse) => {
         for (const rawItem of incoming.slice(0, 15)) {
           const url = rawItem?.url || "";
           if (!isHttpUrl(url) || url.includes("googlevideo.com")) continue;
+          const isSubtitle = Boolean(rawItem.isSubtitle);
           const updated = await recordTabMedia(tabId, {
             url,
-            ext: String(rawItem.ext || "mp3").toLowerCase(),
-            contentType: String(rawItem.contentType || "audio/mpeg").toLowerCase(),
+            ext: String(rawItem.ext || (isSubtitle ? "vtt" : "mp3")).toLowerCase(),
+            contentType: String(rawItem.contentType || (isSubtitle ? "text/vtt" : "audio/mpeg")).toLowerCase(),
             size: Number(rawItem.size) || 0,
             isPlaylist: Boolean(rawItem.isPlaylist),
-            isAudio: rawItem.isAudio !== false,
+            isAudio: isSubtitle ? false : Boolean(rawItem.isAudio),
+            isSubtitle,
             filename: String(rawItem.filename || ""),
             pageTitle: sender?.tab?.title || "",
             pageUrl: tabUrl,

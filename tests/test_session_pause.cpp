@@ -103,6 +103,11 @@ private:
         }
     }
 
+public:
+    std::atomic<bool> saw_expired_hit_{false};
+    std::atomic<bool> saw_weak_if_range_{false};
+
+private:
     void handle_client(int client_fd) {
         char buf[4096];
         ssize_t n = recv(client_fd, buf, sizeof(buf) - 1, 0);
@@ -112,6 +117,23 @@ private:
         }
         buf[n] = '\0';
         std::string req(buf);
+
+        if (req.find("If-Range: W/") != std::string::npos || req.find("If-Range: w/") != std::string::npos) {
+            saw_weak_if_range_.store(true);
+        }
+
+        if (req.rfind("GET /expired", 0) == 0) {
+            saw_expired_hit_.store(true);
+            const std::string resp403 =
+                "HTTP/1.1 403 Forbidden\r\n"
+                "Content-Type: text/plain\r\n"
+                "Content-Length: 7\r\n"
+                "Connection: close\r\n\r\n"
+                "Expired";
+            send(client_fd, resp403.data(), resp403.size(), 0);
+            close(client_fd);
+            return;
+        }
 
         int64_t total_size = static_cast<int64_t>(payload_.size());
         int64_t range_start = 0;
@@ -149,6 +171,7 @@ private:
                     std::to_string(range_end) + "/" + std::to_string(total_size) + "\r\n";
             resp += "Content-Length: " + std::to_string(content_len) + "\r\n";
             resp += "Content-Disposition: attachment; filename=\"testfile.bin\"\r\n";
+            resp += "ETag: W/\"weak-123\"\r\n";
             resp += "Connection: close\r\n\r\n";
         } else {
             resp = "HTTP/1.1 200 OK\r\n";
@@ -292,10 +315,59 @@ int main() {
     assert(downloaded_data == payload);
     std::cout << "  ✓ Assembled file verified byte-for-byte with original payload!" << std::endl;
 
-    // Clean up
-    server.stop();
+    // Clean up Step 1-3
     fs::remove(actual_dest);
     fs::remove_all(test_temp);
+
+    // 9. Verify resume fallback from expired effective_url_ (403) to canonical url_, and weak ETag skipped in If-Range
+    std::cout << "[Step 4] Testing expired redirect URL (403) fallback & weak ETag If-Range handling..." << std::endl;
+    std::string fallback_dest = (fs::temp_directory_path() / "opendm_fallback_test.bin").string();
+    std::string fallback_temp = (fs::temp_directory_path() / "opendm_fallback_temp").string();
+    fs::remove(fallback_dest);
+    fs::remove_all(fallback_temp);
+
+    std::string serialized_state =
+        "{\n"
+        "  \"id\": \"test_fallback_403\",\n"
+        "  \"url\": \"" + test_url + "\",\n"
+        "  \"effective_url\": \"http://127.0.0.1:" + std::to_string(server.get_port()) + "/expired?se=2020-01-01T00:00:00Z\",\n"
+        "  \"destination_path\": \"" + fallback_dest + "\",\n"
+        "  \"temp_dir\": \"" + fallback_temp + "\",\n"
+        "  \"filename\": \"opendm_fallback_test.bin\",\n"
+        "  \"etag\": \"W/\\\"weak-123\\\"\",\n"
+        "  \"total_size\": " + std::to_string(test_size) + ",\n"
+        "  \"supports_ranges\": true,\n"
+        "  \"status\": 4,\n"
+        "  \"max_connections\": 2\n"
+        "}";
+    auto fb_session = opendm::DownloadSession::deserialize(serialized_state);
+    assert(fb_session != nullptr);
+    fb_session->resume();
+
+    auto fb_t0 = std::chrono::steady_clock::now();
+    while (fb_session->get_status() != opendm::SessionStatus::COMPLETED) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - fb_t0).count();
+        if (fb_session->get_status() == opendm::SessionStatus::ERROR) {
+            std::cerr << "FAIL: Fallback session entered ERROR status: " << fb_session->get_progress().error_message << std::endl;
+            return 1;
+        }
+        if (elapsed > 20) {
+            std::cerr << "FAIL: Fallback session did not complete within 20s!" << std::endl;
+            return 1;
+        }
+    }
+    assert(server.saw_expired_hit_.load());
+    assert(!server.saw_weak_if_range_.load());
+    std::string fb_actual = fb_session->get_destination_path();
+    assert(fs::exists(fb_actual));
+    assert(fs::file_size(fb_actual) == test_size);
+    std::cout << "  ✓ Expired effective_url_ fell back to canonical url_ and weak ETag was omitted from If-Range!" << std::endl;
+
+    // Clean up
+    server.stop();
+    fs::remove(fb_actual);
+    fs::remove_all(fallback_temp);
 
     std::cout << "=== ALL PAUSE/RESUME TESTS PASSED ===" << std::endl;
 #ifdef _WIN32

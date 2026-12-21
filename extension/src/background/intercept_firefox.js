@@ -37,6 +37,7 @@ async function dispatchToNativeOrFallback(details, {
   respHeaders,
 }) {
   const prior = getHeaderMeta(details.url) || {};
+  const settings = getSettingsSync();
   let pageUrl = details.documentUrl || details.originUrl || prior.referer || "";
   let pageTitle = "";
   if (details.tabId != null && details.tabId >= 0) {

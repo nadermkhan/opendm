@@ -29,6 +29,7 @@
   const VIDEO_EXT_SET = new Set([
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "ogv", "3gp", "wmv", "mpg", "mpeg", "m3u8", "mpd",
   ]);
+  const SUBTITLE_EXT_SET = new Set(["vtt", "srt", "ass", "ssa", "sub"]);
   const SEGMENT_EXT_SET = new Set(["m4s", "ts", "cmfv", "cmfa"]);
 
   function sendMessageAsync(payload) {
@@ -241,8 +242,18 @@
     return false;
   }
 
+  function isSubtitleMediaItem(item) {
+    if (!item) return false;
+    if (item.isSubtitle || item.is_subtitle) return true;
+    const ext = String(item.ext || extractUrlExtension(item.url || "")).toLowerCase();
+    if (SUBTITLE_EXT_SET.has(ext)) return true;
+    const ct = String(item.contentType || "").toLowerCase();
+    return ct === "text/vtt" || ct === "application/x-subrip" || ct === "text/x-ssa" || ct === "text/x-ass";
+  }
+
   function isAudioMediaItem(item) {
     if (!item) return false;
+    if (isSubtitleMediaItem(item)) return false;
     if (item.isAudio || item.is_audio) return true;
     const ext = String(item.ext || extractUrlExtension(item.url || "")).toLowerCase();
     if (AUDIO_EXT_SET.has(ext)) return true;
@@ -322,6 +333,105 @@
     return results;
   }
 
+  function collectSubtitleSourcesFromElement(el) {
+    const out = [];
+    if (!el || typeof el.querySelectorAll !== "function") return out;
+    const seen = new Set();
+    for (const trackNode of el.querySelectorAll("track")) {
+      const resolved = resolveHttpUrl(trackNode.src || getAttr(trackNode, "src"));
+      if (!resolved || seen.has(resolved)) continue;
+      seen.add(resolved);
+      const ext = extractUrlExtension(resolved);
+      const resolvedExt = SUBTITLE_EXT_SET.has(ext) ? ext : "vtt";
+      const trackLabel = getAttr(trackNode, "label") || "";
+      const srclang = getAttr(trackNode, "srclang") || "";
+      const baseName = extractUrlBasename(resolved);
+      const displayLabel =
+        baseName ||
+        [trackLabel || "Subtitle", srclang ? `(${srclang})` : ""].filter(Boolean).join(" ");
+      out.push({
+        url: resolved,
+        ext: resolvedExt,
+        contentType: resolvedExt === "srt" ? "application/x-subrip" : "text/vtt",
+        size: 0,
+        isAudio: false,
+        isSubtitle: true,
+        filename: baseName || `${sanitizeTitle(doc.title, "subtitle")}${srclang ? "." + srclang : ""}.${resolvedExt}`,
+        label: displayLabel,
+      });
+    }
+    return out;
+  }
+
+  function collectDomSubtitleItems() {
+    if (isYouTubeHost()) return [];
+    const results = [];
+    const seen = new Set();
+    const pushItem = (item) => {
+      if (!item?.url || seen.has(item.url)) return;
+      seen.add(item.url);
+      results.push(item);
+    };
+
+    for (const el of collectMediaElementsDeep(doc)) {
+      for (const s of collectSubtitleSourcesFromElement(el)) {
+        pushItem(s);
+      }
+    }
+
+    if (typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
+      try {
+        const entries = performance.getEntriesByType("resource") || [];
+        for (const entry of entries) {
+          const rUrl = resolveHttpUrl(entry?.name || "");
+          if (!rUrl || seen.has(rUrl)) continue;
+          const ext = extractUrlExtension(rUrl);
+          if (!SUBTITLE_EXT_SET.has(ext)) continue;
+          const transferSize = Number(entry.decodedBodySize || entry.encodedBodySize || entry.transferSize || 0);
+          const baseName = extractUrlBasename(rUrl);
+          pushItem({
+            url: rUrl,
+            ext,
+            contentType: ext === "srt" ? "application/x-subrip" : "text/vtt",
+            size: transferSize > 0 ? transferSize : 0,
+            isAudio: false,
+            isSubtitle: true,
+            filename: baseName || `${sanitizeTitle(doc.title, "subtitle")}.${ext}`,
+          });
+        }
+      } catch {
+        // Ignore timing API restrictions
+      }
+    }
+    return results;
+  }
+
+  function collectDomVideoItems() {
+    if (isYouTubeHost()) return [];
+    const results = [];
+    const seen = new Set();
+    for (const el of collectMediaElementsDeep(doc)) {
+      if (isAudioMediaElement(el)) continue;
+      for (const s of getMediaElementSources(el)) {
+        if (!s?.url || seen.has(s.url)) continue;
+        seen.add(s.url);
+        const ext = inferExtFromMimeOrUrl(s.type, s.url, false);
+        const baseName = extractUrlBasename(s.url);
+        results.push({
+          url: s.url,
+          ext,
+          contentType: s.type || (ext === "m3u8" ? "application/vnd.apple.mpegurl" : "video/mp4"),
+          size: 0,
+          isPlaylist: ext === "m3u8" || ext === "mpd",
+          isAudio: false,
+          isSubtitle: false,
+          filename: baseName || `${sanitizeTitle(doc.title, "video")}.${ext}`,
+        });
+      }
+    }
+    return results;
+  }
+
   // Host + Open Shadow DOM construction
   const host = doc.createElement("div");
   host.id = "__opendm_media_panel_host__";
@@ -331,6 +441,9 @@
     host.style.left = "0px";
     host.style.width = "0px";
     host.style.height = "0px";
+    host.style.display = "block";
+    host.style.visibility = "visible";
+    host.style.opacity = "1";
     host.style.zIndex = "2147483647";
     host.style.pointerEvents = "none";
   }
@@ -340,13 +453,15 @@
   const styleEl = doc.createElement("style");
   styleEl.textContent = `
     #opendm-panel {
-      position: fixed;
+      position: fixed !important;
       display: none;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       font-size: 12px;
       color: #f8fafc;
-      pointer-events: auto;
-      z-index: 2147483647;
+      pointer-events: auto !important;
+      visibility: visible !important;
+      isolation: isolate;
+      z-index: 2147483647 !important;
       user-select: none;
     }
     #opendm-bar {
@@ -359,6 +474,7 @@
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
       padding: 5px 10px;
       cursor: pointer;
+      pointer-events: auto !important;
     }
     #opendm-bar:hover {
       background: linear-gradient(135deg, #0ea5e9, #0284c7);
@@ -416,6 +532,7 @@
       border-radius: 8px;
       box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
       padding: 6px;
+      pointer-events: auto !important;
     }
     #opendm-menu.opendm-menu-up {
       position: absolute;
@@ -603,7 +720,12 @@
 
   function mountHost() {
     const targetParent = doc.fullscreenElement || doc.body || doc.documentElement;
-    if (targetParent && host.parentNode !== targetParent && targetParent.appendChild) {
+    if (!targetParent || !targetParent.appendChild) return;
+    const isMenuOpen = menu.style.display === "block";
+    const needsMove =
+      host.parentNode !== targetParent ||
+      (!isMenuOpen && targetParent.lastChild && targetParent.lastChild !== host);
+    if (needsMove) {
       targetParent.appendChild(host);
     }
   }
@@ -617,6 +739,7 @@
   let panelEnabled = true;
   let cachedMedia = [];
   let cachedDomAudio = [];
+  let cachedDomSubtitles = [];
   let cachedYtOptions = null;
   let cachedYtTitle = "";
   let cachedPlaylistId = "";
@@ -751,6 +874,8 @@
       return false;
     }
 
+    if (menu.style.display === "block") return true;
+    mountHost();
     let top;
     if (rect.height < 80) {
       // Compact <audio controls> bar: place cleanly above (or below if near top edge) so controls stay unobstructed
@@ -959,14 +1084,17 @@
     for (const m of orderedMedia) {
       if (!m?.url || seen.has(m.url)) continue;
       seen.add(m.url);
-      const itemAudio = isAudioMediaItem(m);
-      const extUpper = (m.ext || (itemAudio ? "MP3" : "MP4")).toUpperCase();
+      const itemSubtitle = isSubtitleMediaItem(m);
+      const itemAudio = !itemSubtitle && isAudioMediaItem(m);
+      const extUpper = (m.ext || (itemSubtitle ? "VTT" : itemAudio ? "MP3" : "MP4")).toUpperCase();
       const sizeStr = formatBytes(m.size);
       items.push({
-        label: m.filename || `${extUpper} ${itemAudio ? "Audio" : "Stream"}`,
-        sub: itemAudio
-          ? [sizeStr, extUpper].filter(Boolean).join(" • ") || "Audio"
-          : sizeStr || extUpper,
+        label: m.filename || `${extUpper} ${itemSubtitle ? "Subtitle" : itemAudio ? "Audio" : "Stream"}`,
+        sub: itemSubtitle
+          ? [sizeStr, extUpper, "Subtitle"].filter(Boolean).join(" • ")
+          : itemAudio
+            ? [sizeStr, extUpper].filter(Boolean).join(" • ") || "Audio"
+            : sizeStr || extUpper,
         url: m.url,
         audioUrl: "",
         userAgent: "",
@@ -974,10 +1102,11 @@
         contentType: m.contentType || "",
         filename: m.filename || "",
         isAudio: itemAudio,
+        isSubtitle: itemSubtitle,
       });
     }
 
-    // Hovered media element direct sources (<video>, <audio>, and child <source>)
+    // Hovered media element direct sources (<video>, <audio>, child <source>, and <track> subtitles)
     if (activeVideoEl) {
       const activeIsAudio = isAudioMediaElement(activeVideoEl);
       for (const s of getMediaElementSources(activeVideoEl)) {
@@ -994,6 +1123,22 @@
           contentType: s.type || (activeIsAudio ? `audio/${ext}` : ""),
           filename: baseName || `${sanitizeTitle(doc.title, activeIsAudio ? "audio" : "video")}.${ext}`,
           isAudio: activeIsAudio,
+        });
+      }
+      for (const sub of collectSubtitleSourcesFromElement(activeVideoEl)) {
+        if (seen.has(sub.url)) continue;
+        seen.add(sub.url);
+        const extUpper = (sub.ext || "VTT").toUpperCase();
+        items.push({
+          label: sub.label || sub.filename || `${extUpper} Subtitle`,
+          sub: `${extUpper} • Subtitle`,
+          url: sub.url,
+          audioUrl: "",
+          userAgent: "",
+          contentType: sub.contentType || "text/vtt",
+          filename: sub.filename || "",
+          isAudio: false,
+          isSubtitle: true,
         });
       }
     }
@@ -1013,6 +1158,25 @@
         contentType: d.contentType || "",
         filename: d.filename || "",
         isAudio: true,
+      });
+    }
+
+    // Page-wide DOM <track> and Resource Timing subtitle sources (.vtt, .srt, .ass, .ssa)
+    for (const sub of cachedDomSubtitles) {
+      if (!sub?.url || seen.has(sub.url)) continue;
+      seen.add(sub.url);
+      const extUpper = (sub.ext || "VTT").toUpperCase();
+      const sizeStr = formatBytes(sub.size);
+      items.push({
+        label: sub.label || sub.filename || `${extUpper} Subtitle`,
+        sub: [sizeStr, extUpper, "Subtitle"].filter(Boolean).join(" • "),
+        url: sub.url,
+        audioUrl: "",
+        userAgent: "",
+        contentType: sub.contentType || "text/vtt",
+        filename: sub.filename || "",
+        isAudio: false,
+        isSubtitle: true,
       });
     }
 
@@ -1227,9 +1391,11 @@
 
   function refreshDomAudioAndReport() {
     cachedDomAudio = collectDomAudioItems();
-    if (!isTopFrame && cachedDomAudio.length > 0) {
-      const unreported = cachedDomAudio.filter((item) => {
-        if (!item.url || reportedSubframeUrls.has(item.url)) return false;
+    cachedDomSubtitles = collectDomSubtitleItems();
+    if (!isTopFrame) {
+      const domItems = [...cachedDomAudio, ...cachedDomSubtitles, ...collectDomVideoItems()];
+      const unreported = domItems.filter((item) => {
+        if (!item?.url || reportedSubframeUrls.has(item.url)) return false;
         reportedSubframeUrls.add(item.url);
         return true;
       });
@@ -1319,6 +1485,13 @@
   panel.addEventListener("mouseenter", clearHideTimer);
   panel.addEventListener("mouseleave", scheduleHide);
 
+  // Stop pointer/mouse/touch events from leaking to host-page players/overlays (e.g. Facebook Reels/feed)
+  for (const evName of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "dblclick", "contextmenu"]) {
+    panel.addEventListener(evName, (ev) => {
+      if (typeof ev?.stopPropagation === "function") ev.stopPropagation();
+    });
+  }
+
   doc.addEventListener("click", (ev) => {
     const path = ev.composedPath ? ev.composedPath() : [];
     if (!path.includes(host) && !path.includes(panel)) {
@@ -1380,6 +1553,15 @@
     "mousemove",
     (ev) => {
       if (!panelEnabled) return;
+      const path = ev?.composedPath ? ev.composedPath() : [];
+      if (path.includes(host) || path.includes(panel)) {
+        clearHideTimer();
+        return;
+      }
+      if (menu.style.display === "block") {
+        clearHideTimer();
+        return;
+      }
       const now = Date.now();
       if (now - lastCheckTs < 60) return;
       lastCheckTs = now;

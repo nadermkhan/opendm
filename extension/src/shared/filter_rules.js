@@ -19,6 +19,7 @@ export const DOWNLOADABLE_EXTENSIONS = new Set([
   "pdf", "epub", "mobi", "azw3", "djvu", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "csv",
   "mp4", "mkv", "webm", "mov", "avi", "flv", "f4v", "wmv", "m4v", "mpg", "mpeg", "3gp", "ts", "ogv",
   "mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "oga", "opus", "weba", "wma", "aiff", "aif", "mpa", "amr", "ape",
+  "vtt", "srt", "ass", "ssa", "sub",
   "bin", "torrent", "jar", "war", "whl", "vsix", "crx", "xpi",
 ]);
 
@@ -61,6 +62,7 @@ export const BINARY_DOWNLOAD_CONTENT_TYPES = new Set([
 
 export const MEDIA_PLAYLIST_EXTS = new Set(["m3u8", "mpd"]);
 export const MEDIA_SEGMENT_EXTS = new Set(["m4s", "ts", "cmfv", "cmfa"]);
+export const SUBTITLE_FILE_EXTS = new Set(["vtt", "srt", "ass", "ssa", "sub"]);
 export const AUDIO_FILE_EXTS = new Set([
   "mp3", "m4a", "m4b", "aac", "opus", "ogg", "oga", "wav", "flac", "weba", "wma", "aiff", "aif", "mpa", "amr", "ape",
 ]);
@@ -207,6 +209,45 @@ export function extractExtension(url = "", filename = "") {
   return fromName(filename) || fromName(url);
 }
 
+export function isExpiringSignedUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  try {
+    const u = new URL(rawUrl);
+    const h = u.hostname.toLowerCase();
+    if (
+      h === "release-assets.githubusercontent.com" ||
+      h === "objects.githubusercontent.com"
+    ) {
+      return true;
+    }
+    const keys = [];
+    for (const k of u.searchParams.keys()) keys.push(k.toLowerCase());
+    const hasSas = keys.includes("se") && keys.includes("sig");
+    const hasS3 =
+      keys.includes("x-amz-signature") ||
+      (keys.includes("awsaccesskeyid") && keys.includes("signature")) ||
+      (keys.includes("expires") && keys.includes("signature"));
+    const hasGcs = keys.includes("x-goog-signature");
+    const hasCf = keys.includes("policy") && keys.includes("signature");
+    return hasSas || hasS3 || hasGcs || hasCf;
+  } catch {
+    return false;
+  }
+}
+
+export function selectPreferredDownloadUrl(initialUrl = "", finalUrl = "") {
+  if (
+    initialUrl &&
+    finalUrl &&
+    initialUrl !== finalUrl &&
+    isHttpUrl(initialUrl) &&
+    isExpiringSignedUrl(finalUrl)
+  ) {
+    return initialUrl;
+  }
+  return finalUrl || initialUrl || "";
+}
+
 export function isHostDisabled(rawUrl, settings) {
   const host = getHostname(rawUrl);
   if (!host) return false;
@@ -250,13 +291,19 @@ export function shouldInterceptDownload({
   }
 
   const ct = normalizeContentType(contentType);
+  const ext = extractExtension(url, filename);
   if (!isAttachment && ct) {
-    if (WEB_CONTENT_TYPES.has(ct) || ct.startsWith("image/") || ct.startsWith("font/")) {
+    const isSubtitleOrPlaylistText =
+      ct === "text/plain" &&
+      (SUBTITLE_FILE_EXTS.has(ext) || MEDIA_PLAYLIST_EXTS.has(ext));
+    if (
+      !isSubtitleOrPlaylistText &&
+      (WEB_CONTENT_TYPES.has(ct) || ct.startsWith("image/") || ct.startsWith("font/"))
+    ) {
       return { intercept: false, reason: "web_content_type" };
     }
   }
 
-  const ext = extractExtension(url, filename);
   if (!isAttachment && ext && WEB_ASSET_EXTENSIONS.has(ext)) {
     return { intercept: false, reason: "web_asset_extension" };
   }
@@ -355,25 +402,31 @@ export function classifyMediaResponse({
   const isPlaylist =
     MEDIA_PLAYLIST_EXTS.has(ext) ||
     isAudioPlaylistMime ||
-    ct === "application/vnd.apple.mpegurl" ||
-    ct === "application/x-mpegurl" ||
+    ct.includes("mpegurl") ||
     ct === "application/dash+xml" ||
     ct === "video/vnd.mpeg.dash.mpd";
+
+  const isSubtitle =
+    SUBTITLE_FILE_EXTS.has(ext) ||
+    ct === "text/vtt" ||
+    ct === "application/x-subrip" ||
+    ct === "text/x-ssa" ||
+    ct === "text/x-ass";
 
   const isAudioMime = (ct.startsWith("audio/") && !isAudioPlaylistMime) || ct === "application/ogg";
   const isAudioVideoMime = ct.startsWith("video/") || isAudioMime;
   const isMediaExt = MEDIA_FILE_EXTS.has(ext);
 
-  if (!isPlaylist && !isAudioVideoMime && !isMediaExt) {
+  if (!isPlaylist && !isSubtitle && !isAudioVideoMime && !isMediaExt) {
     return null;
   }
 
-  const isAudio = isAudioMime || isAudioPlaylistMime || AUDIO_FILE_EXTS.has(ext);
+  const isAudio = !isSubtitle && (isAudioMime || isAudioPlaylistMime || AUDIO_FILE_EXTS.has(ext));
   const { total: rangeTotal, isUnsizedRange } = parseContentRangeTotal(contentRange);
   const effectiveSize = rangeTotal > 0 ? rangeTotal : Number(contentLength) || 0;
 
-  // Skip tiny non-playlist probes (< 64 KB for video, < 4 KB for audio) when full stream size is known
-  if (!isPlaylist) {
+  // Skip tiny non-playlist/non-subtitle probes (< 64 KB for video, < 4 KB for audio) when full stream size is known
+  if (!isPlaylist && !isSubtitle) {
     const sizeIsFullStream = rangeTotal > 0 || (statusCode !== 206 && !isUnsizedRange);
     if (sizeIsFullStream && effectiveSize > 0) {
       const minBytes = isAudio ? 4096 : 65536;
@@ -385,15 +438,23 @@ export function classifyMediaResponse({
 
   const resolvedExt =
     ext ||
-    (isPlaylist
-      ? ct.includes("dash") || ct.includes("mpd")
-        ? "mpd"
-        : "m3u8"
-      : isAudio
-        ? inferAudioExtension(ct, url, filename)
-        : ct === "video/webm"
-          ? "webm"
-          : "mp4");
+    (isSubtitle
+      ? ct === "application/x-subrip"
+        ? "srt"
+        : ct === "text/x-ssa"
+          ? "ssa"
+          : ct === "text/x-ass"
+            ? "ass"
+            : "vtt"
+      : isPlaylist
+        ? ct.includes("dash") || ct.includes("mpd")
+          ? "mpd"
+          : "m3u8"
+        : isAudio
+          ? inferAudioExtension(ct, url, filename)
+          : ct === "video/webm"
+            ? "webm"
+            : "mp4");
 
   return {
     url,
@@ -402,6 +463,7 @@ export function classifyMediaResponse({
     size: effectiveSize,
     isPlaylist,
     isAudio,
+    isSubtitle,
   };
 }
 

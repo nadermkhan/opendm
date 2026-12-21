@@ -4,7 +4,7 @@
  */
 
 import { ext, getCookiesHeader, sendNativeMessage } from "../shared/ext_api.js";
-import { shouldInterceptDownload } from "../shared/filter_rules.js";
+import { shouldInterceptDownload, selectPreferredDownloadUrl } from "../shared/filter_rules.js";
 import {
   NATIVE_HOST_NAME,
   buildInterceptDownload,
@@ -63,9 +63,10 @@ export function initChromiumInterception() {
       // Download might already be finishing/canceled
     }
 
-    const cookies = await getCookiesHeader(targetUrl);
+    const handoffUrl = selectPreferredDownloadUrl(item.url, item.finalUrl);
+    const cookies = await getCookiesHeader(handoffUrl);
     const payload = buildInterceptDownload({
-      url: targetUrl,
+      url: handoffUrl,
       filename: meta.filename || item.filename || "",
       pageUrl,
       pageTitle,
