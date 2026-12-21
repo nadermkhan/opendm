@@ -1,4 +1,6 @@
 #include "core/download_session.hpp"
+#include "core/win32_unicode.hpp"
+#include <nlohmann/json.hpp>
 #include <iostream>
 #include <vector>
 #include <cassert>
@@ -321,26 +323,25 @@ int main() {
 
     // 9. Verify resume fallback from expired effective_url_ (403) to canonical url_, and weak ETag skipped in If-Range
     std::cout << "[Step 4] Testing expired redirect URL (403) fallback & weak ETag If-Range handling..." << std::endl;
-    std::string fallback_dest = (fs::temp_directory_path() / "opendm_fallback_test.bin").string();
-    std::string fallback_temp = (fs::temp_directory_path() / "opendm_fallback_temp").string();
-    fs::remove(fallback_dest);
-    fs::remove_all(fallback_temp);
+    std::string fallback_dest = opendm::sys::path_to_utf8(fs::temp_directory_path() / "opendm_fallback_test.bin");
+    std::string fallback_temp = opendm::sys::path_to_utf8(fs::temp_directory_path() / "opendm_fallback_temp");
+    fs::remove(opendm::sys::path_from_utf8(fallback_dest));
+    fs::remove_all(opendm::sys::path_from_utf8(fallback_temp));
 
-    std::string serialized_state =
-        "{\n"
-        "  \"id\": \"test_fallback_403\",\n"
-        "  \"url\": \"" + test_url + "\",\n"
-        "  \"effective_url\": \"http://127.0.0.1:" + std::to_string(server.get_port()) + "/expired?se=2020-01-01T00:00:00Z\",\n"
-        "  \"destination_path\": \"" + fallback_dest + "\",\n"
-        "  \"temp_dir\": \"" + fallback_temp + "\",\n"
-        "  \"filename\": \"opendm_fallback_test.bin\",\n"
-        "  \"etag\": \"W/\\\"weak-123\\\"\",\n"
-        "  \"total_size\": " + std::to_string(test_size) + ",\n"
-        "  \"supports_ranges\": true,\n"
-        "  \"status\": 4,\n"
-        "  \"max_connections\": 2\n"
-        "}";
-    auto fb_session = opendm::DownloadSession::deserialize(serialized_state);
+    nlohmann::json state_json = {
+        {"id", "test_fallback_403"},
+        {"url", test_url},
+        {"effective_url", "http://127.0.0.1:" + std::to_string(server.get_port()) + "/expired?se=2020-01-01T00:00:00Z"},
+        {"destination_path", fallback_dest},
+        {"temp_dir", fallback_temp},
+        {"filename", "opendm_fallback_test.bin"},
+        {"etag", "W/\"weak-123\""},
+        {"total_size", static_cast<int64_t>(test_size)},
+        {"supports_ranges", true},
+        {"status", static_cast<int>(opendm::SessionStatus::PAUSED)},
+        {"max_connections", 2}
+    };
+    auto fb_session = opendm::DownloadSession::deserialize(state_json.dump());
     assert(fb_session != nullptr);
     fb_session->resume();
 
