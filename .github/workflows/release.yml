@@ -64,7 +64,7 @@ jobs:
   publish-firefox-amo:
     name: Publish Firefox Add-on (AMO)
     needs: [build-extension]
-    if: github.event_name != 'pull_request'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -73,7 +73,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Verify Version Consistency
         run: |
@@ -105,7 +105,7 @@ jobs:
           echo "Published AMO version: ${AMO_VER:-unknown}"
 
           if [ -n "$AMO_VER" ] && [ "$LOCAL_VER" = "$AMO_VER" ]; then
-            echo "::notice::Skipping AMO publish: version $LOCAL_VER is already published on addons.mozilla.org. Bump extension/targets/manifest.base.json to publish an update."
+            echo "::notice::Skipping AMO publish: version $LOCAL_VER is already published on addons.mozilla.org. Use scripts/bump_version.mjs to publish an update."
             echo "should_publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -118,11 +118,22 @@ jobs:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
+          LOCAL_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('dist/extension/firefox/manifest.json', 'utf8')).version)")
+          set +e
           npx --yes web-ext sign \
             --source-dir dist/extension/firefox \
             --artifacts-dir dist/amo-signed \
             --channel listed \
-            --approval-timeout 900000
+            --approval-timeout 900000 2>&1 | tee amo-sign.log
+          SIGN_RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$SIGN_RC" -ne 0 ]; then
+            if grep -q "Version ${LOCAL_VER} already exists" amo-sign.log; then
+              echo "::notice::Version ${LOCAL_VER} was already submitted to AMO (published or awaiting review). Skipping duplicate submission."
+              exit 0
+            fi
+            exit "$SIGN_RC"
+          fi
 
       - name: Upload Signed AMO Artifact
         if: steps.amo_check.outputs.should_publish == 'true' && hashFiles('dist/amo-signed/*.xpi') != ''
