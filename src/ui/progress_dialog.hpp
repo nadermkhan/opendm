@@ -41,6 +41,7 @@ private:
     void on_toggle_details_clicked();
     void on_open_file_clicked();
     void on_open_folder_clicked();
+    void reset_open_button();
     void on_speed_limiter_toggled();
     void on_speed_limit_changed();
 
@@ -83,6 +84,7 @@ private:
 
     bool completion_dialog_shown_{false};
     guint timer_id_{0};
+    guint open_cooldown_timer_id_{0};
 };
 
 } // namespace opendm

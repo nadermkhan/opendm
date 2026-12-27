@@ -1814,7 +1814,11 @@ void Win32MainWindow::on_open_file() {
     std::wstring wdest = utf8_to_wide(dest);
     std::error_code ec;
     if (std::filesystem::exists(std::filesystem::path(wdest), ec)) {
-        ShellExecuteW(hwnd_, L"open", wdest.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        INT_PTR res = reinterpret_cast<INT_PTR>(
+            ShellExecuteW(hwnd_, L"open", wdest.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        if (res <= 32) {
+            MessageBoxW(hwnd_, format_shell_execute_error(res).c_str(), L"Open File", MB_OK | MB_ICONERROR);
+        }
     } else {
         int ans = MessageBoxW(hwnd_,
             L"The downloaded file no longer exists on disk.\nWould you like to redownload it?",

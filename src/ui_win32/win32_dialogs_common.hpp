@@ -25,5 +25,8 @@ void run_modal_loop(HWND hwnd, HWND parent, bool& done);
 // Looks up a GDI+ encoder CLSID (zero-initializes *pClsid, returns >= 0 on success).
 int get_gdiplus_encoder_clsid(const WCHAR* format, CLSID* pClsid);
 
+// Formats a ShellExecuteW failure return code (<= 32) into a user-friendly message.
+std::wstring format_shell_execute_error(INT_PTR result_code);
+
 } // namespace win32
 } // namespace opendm

@@ -95,6 +95,7 @@ void DownloadCompleteDialog::setup_ui() {
     GtkWidget* btn_open = gtk_button_new_with_label("Open");
     GtkWidget* btn_folder = gtk_button_new_with_label("Open Folder");
     GtkWidget* btn_close = gtk_button_new_with_label("Close");
+    btn_open_ = btn_open;
 
     gtk_box_append(GTK_BOX(btn_box), btn_open);
     gtk_box_append(GTK_BOX(btn_box), btn_folder);
@@ -116,12 +117,80 @@ void DownloadCompleteDialog::setup_ui() {
     gtk_window_present(GTK_WINDOW(window_));
 }
 
-void DownloadCompleteDialog::on_open_file() {
-    if (session_) {
-        std::string path = session_->get_destination_path();
-        std::string uri = "file://" + path;
-        g_app_info_launch_default_for_uri(uri.c_str(), nullptr, nullptr);
+namespace {
+
+void show_open_error_dialog(GtkWindow* parent, const std::string& message) {
+    GtkWidget* alert = gtk_window_new();
+    gtk_window_set_title(GTK_WINDOW(alert), "Open File");
+    gtk_window_set_modal(GTK_WINDOW(alert), TRUE);
+    if (parent) {
+        gtk_window_set_transient_for(GTK_WINDOW(alert), parent);
     }
+    gtk_window_set_default_size(GTK_WINDOW(alert), 380, 120);
+
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_margin_start(box, 16);
+    gtk_widget_set_margin_end(box, 16);
+    gtk_widget_set_margin_top(box, 16);
+    gtk_widget_set_margin_bottom(box, 16);
+    gtk_window_set_child(GTK_WINDOW(alert), box);
+
+    GtkWidget* lbl = gtk_label_new(message.c_str());
+    gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_box_append(GTK_BOX(box), lbl);
+
+    GtkWidget* ok_btn = gtk_button_new_with_label("OK");
+    gtk_widget_set_halign(ok_btn, GTK_ALIGN_END);
+    gtk_box_append(GTK_BOX(box), ok_btn);
+    g_signal_connect_swapped(ok_btn, "clicked", G_CALLBACK(gtk_window_destroy), alert);
+
+    gtk_window_present(GTK_WINDOW(alert));
+}
+
+} // namespace
+
+void DownloadCompleteDialog::on_open_file() {
+    if (opening_) return;
+    if (!session_) {
+        close();
+        return;
+    }
+
+    std::string path = session_->get_destination_path();
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        show_open_error_dialog(GTK_WINDOW(window_), "The downloaded file no longer exists on disk.");
+        return;
+    }
+
+    opening_ = true;
+    if (btn_open_) {
+        gtk_button_set_label(GTK_BUTTON(btn_open_), "Opening...");
+        gtk_widget_set_sensitive(btn_open_, FALSE);
+    }
+
+    GError* err = nullptr;
+    gchar* uri = g_filename_to_uri(path.c_str(), nullptr, &err);
+    gboolean ok = FALSE;
+    if (uri) {
+        ok = g_app_info_launch_default_for_uri(uri, nullptr, &err);
+        g_free(uri);
+    }
+
+    if (!ok) {
+        std::string msg = (err && err->message) ? std::string(err->message) : "Could not open the file.";
+        if (err) g_error_free(err);
+        opening_ = false;
+        if (btn_open_) {
+            gtk_button_set_label(GTK_BUTTON(btn_open_), "Open");
+            gtk_widget_set_sensitive(btn_open_, TRUE);
+        }
+        show_open_error_dialog(GTK_WINDOW(window_), "Could not open the file: " + msg);
+        return;
+    }
+
+    if (err) g_error_free(err);
     close();
 }
 

@@ -22,6 +22,8 @@ constexpr int IDC_COMPLETE_FOLDER    = 402;
 constexpr int IDC_COMPLETE_CLOSE     = 403;
 constexpr int IDC_COMPLETE_DONT_SHOW = 404;
 constexpr int IDC_COMPLETE_LIST      = 405;
+constexpr UINT_PTR TIMER_ID_OPEN_COOLDOWN = 1;
+constexpr UINT OPEN_COOLDOWN_MS           = 1200;
 
 inline std::wstring utf8_to_wide(const std::string& str) { return sys::utf8_to_wide(str); }
 inline std::string wide_to_utf8(const std::wstring& wstr) { return sys::wide_to_utf8(wstr); }
@@ -489,12 +491,61 @@ int Win32DownloadCompleteDialog::get_target_item_index() const {
     return 0;
 }
 
+std::string Win32DownloadCompleteDialog::item_key_at(int index) const {
+    if (index < 0 || index >= static_cast<int>(items_.size())) return "";
+    const auto& item = items_[static_cast<size_t>(index)];
+    return !item.session_id.empty() ? item.session_id : item.filepath;
+}
+
+void Win32DownloadCompleteDialog::start_open_cooldown(const std::string& item_key) {
+    open_cooldown_active_ = true;
+    last_opened_key_ = item_key;
+    if (hBtnOpen_ && IsWindow(hBtnOpen_)) {
+        SetWindowTextW(hBtnOpen_, L"Opening...");
+        EnableWindow(hBtnOpen_, FALSE);
+        UpdateWindow(hBtnOpen_);
+    }
+}
+
+void Win32DownloadCompleteDialog::end_open_cooldown() {
+    if (hwnd_ && IsWindow(hwnd_)) {
+        KillTimer(hwnd_, TIMER_ID_OPEN_COOLDOWN);
+    }
+    open_cooldown_active_ = false;
+    last_opened_key_.clear();
+    if (hBtnOpen_ && IsWindow(hBtnOpen_)) {
+        SetWindowTextW(hBtnOpen_, L"Open");
+        EnableWindow(hBtnOpen_, TRUE);
+    }
+}
+
 void Win32DownloadCompleteDialog::open_item(int index) {
     if (index < 0 || index >= static_cast<int>(items_.size())) return;
+    std::string key = item_key_at(index);
+    if (open_cooldown_active_ && last_opened_key_ == key) {
+        return;
+    }
+
     std::wstring wp = utf8_to_wide(items_[static_cast<size_t>(index)].filepath);
-    ShellExecuteW(hwnd_, L"open", wp.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    std::error_code ec;
+    if (!fs::exists(fs::path(wp), ec)) {
+        end_open_cooldown();
+        MessageBoxW(hwnd_, L"The downloaded file no longer exists on disk.", L"Open File", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    start_open_cooldown(key);
+    INT_PTR res = reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", wp.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+    if (res <= 32) {
+        end_open_cooldown();
+        MessageBoxW(hwnd_, format_shell_execute_error(res).c_str(), L"Open File", MB_OK | MB_ICONERROR);
+        return;
+    }
+
     if (items_.size() <= 1) {
         handle_close_action();
+    } else if (hwnd_ && IsWindow(hwnd_)) {
+        SetTimer(hwnd_, TIMER_ID_OPEN_COOLDOWN, OPEN_COOLDOWN_MS, nullptr);
     }
 }
 
@@ -555,6 +606,22 @@ LRESULT CALLBACK Win32DownloadCompleteDialog::WndProc(HWND hwnd, UINT msg, WPARA
                         return 0;
                     }
                 }
+                if (nmhdr->code == LVN_ITEMCHANGED && self->open_cooldown_active_) {
+                    auto* nmlv = reinterpret_cast<NMLISTVIEW*>(lParam);
+                    if (nmlv && (nmlv->uChanged & LVIF_STATE) &&
+                        (nmlv->uNewState & LVIS_SELECTED) && !(nmlv->uOldState & LVIS_SELECTED)) {
+                        if (self->item_key_at(nmlv->iItem) != self->last_opened_key_) {
+                            self->end_open_cooldown();
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        case WM_TIMER: {
+            if (self && wParam == TIMER_ID_OPEN_COOLDOWN) {
+                self->end_open_cooldown();
+                return 0;
             }
             break;
         }
@@ -584,7 +651,10 @@ LRESULT CALLBACK Win32DownloadCompleteDialog::WndProc(HWND hwnd, UINT msg, WPARA
             return 0;
         }
         case WM_DESTROY: {
+            KillTimer(hwnd, TIMER_ID_OPEN_COOLDOWN);
             if (self) {
+                self->open_cooldown_active_ = false;
+                self->last_opened_key_.clear();
                 self->hwnd_ = nullptr;
                 self->effective_owner_ = nullptr;
                 self->hIcon_ = nullptr;

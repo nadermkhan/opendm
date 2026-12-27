@@ -81,6 +81,10 @@ ProgressDialog::~ProgressDialog() {
         g_source_remove(timer_id_);
         timer_id_ = 0;
     }
+    if (open_cooldown_timer_id_ > 0) {
+        g_source_remove(open_cooldown_timer_id_);
+        open_cooldown_timer_id_ = 0;
+    }
 }
 
 void ProgressDialog::setup_ui() {
@@ -539,6 +543,10 @@ void ProgressDialog::close() {
         g_source_remove(timer_id_);
         timer_id_ = 0;
     }
+    if (open_cooldown_timer_id_ > 0) {
+        g_source_remove(open_cooldown_timer_id_);
+        open_cooldown_timer_id_ = 0;
+    }
     if (window_) {
         gtk_window_destroy(GTK_WINDOW(window_));
         window_ = nullptr;
@@ -697,11 +705,84 @@ void ProgressDialog::on_cancel_clicked() {
     close();
 }
 
+void ProgressDialog::reset_open_button() {
+    if (open_cooldown_timer_id_ > 0) {
+        g_source_remove(open_cooldown_timer_id_);
+        open_cooldown_timer_id_ = 0;
+    }
+    if (btn_open_file_ && GTK_IS_BUTTON(btn_open_file_)) {
+        gtk_button_set_label(GTK_BUTTON(btn_open_file_), "Open");
+        gtk_widget_set_sensitive(btn_open_file_, TRUE);
+    }
+}
+
 void ProgressDialog::on_open_file_clicked() {
-    if (!session_) return;
+    if (!session_ || open_cooldown_timer_id_ > 0) return;
     std::string path = session_->get_destination_path();
-    std::string uri = "file://" + path;
-    g_app_info_launch_default_for_uri(uri.c_str(), nullptr, nullptr);
+
+    auto show_error = [this](const std::string& message) {
+        GtkWidget* alert = gtk_window_new();
+        gtk_window_set_title(GTK_WINDOW(alert), "Open File");
+        gtk_window_set_modal(GTK_WINDOW(alert), TRUE);
+        if (window_) {
+            gtk_window_set_transient_for(GTK_WINDOW(alert), GTK_WINDOW(window_));
+        }
+        gtk_window_set_default_size(GTK_WINDOW(alert), 380, 120);
+
+        GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+        gtk_widget_set_margin_start(box, 16);
+        gtk_widget_set_margin_end(box, 16);
+        gtk_widget_set_margin_top(box, 16);
+        gtk_widget_set_margin_bottom(box, 16);
+        gtk_window_set_child(GTK_WINDOW(alert), box);
+
+        GtkWidget* lbl = gtk_label_new(message.c_str());
+        gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+        gtk_box_append(GTK_BOX(box), lbl);
+
+        GtkWidget* ok_btn = gtk_button_new_with_label("OK");
+        gtk_widget_set_halign(ok_btn, GTK_ALIGN_END);
+        gtk_box_append(GTK_BOX(box), ok_btn);
+        g_signal_connect_swapped(ok_btn, "clicked", G_CALLBACK(gtk_window_destroy), alert);
+
+        gtk_window_present(GTK_WINDOW(alert));
+    };
+
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        show_error("The downloaded file no longer exists on disk.");
+        return;
+    }
+
+    if (btn_open_file_) {
+        gtk_button_set_label(GTK_BUTTON(btn_open_file_), "Opening...");
+        gtk_widget_set_sensitive(btn_open_file_, FALSE);
+    }
+
+    GError* err = nullptr;
+    gchar* uri = g_filename_to_uri(path.c_str(), nullptr, &err);
+    gboolean ok = FALSE;
+    if (uri) {
+        ok = g_app_info_launch_default_for_uri(uri, nullptr, &err);
+        g_free(uri);
+    }
+
+    if (!ok) {
+        std::string msg = (err && err->message) ? std::string(err->message) : "Could not open the file.";
+        if (err) g_error_free(err);
+        reset_open_button();
+        show_error("Could not open the file: " + msg);
+        return;
+    }
+
+    if (err) g_error_free(err);
+    open_cooldown_timer_id_ = g_timeout_add(1200, +[](gpointer user_data) -> gboolean {
+        auto* self = static_cast<ProgressDialog*>(user_data);
+        self->open_cooldown_timer_id_ = 0;
+        self->reset_open_button();
+        return G_SOURCE_REMOVE;
+    }, this);
 }
 
 void ProgressDialog::on_open_folder_clicked() {

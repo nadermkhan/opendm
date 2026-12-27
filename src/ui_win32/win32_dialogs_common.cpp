@@ -1,6 +1,7 @@
 #include "win32_dialogs_common.hpp"
 #include "../core/win32_unicode.hpp"
 #include <gdiplus.h>
+#include <shellapi.h>
 #include <vector>
 
 namespace opendm {
@@ -130,6 +131,28 @@ int get_gdiplus_encoder_clsid(const WCHAR* format, CLSID* pClsid) {
         }
     }
     return -1;
+}
+
+std::wstring format_shell_execute_error(INT_PTR result_code) {
+    switch (result_code) {
+        case 0:
+        case SE_ERR_OOM:
+            return L"Could not open the file: not enough memory or system resources.";
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+            return L"Could not open the file: the file or path was not found.";
+        case SE_ERR_ACCESSDENIED:
+            return L"Could not open the file: access was denied.";
+        case ERROR_BAD_FORMAT:
+            return L"Could not open the file: it is not a valid executable or may be corrupted.";
+        case SE_ERR_SHARE:
+            return L"Could not open the file: it is currently in use by another program.";
+        case SE_ERR_ASSOCINCOMPLETE:
+        case SE_ERR_NOASSOC:
+            return L"Could not open the file: no application is associated with this file type.";
+        default:
+            return L"Could not open the file (Windows error code " + std::to_wstring(result_code) + L").";
+    }
 }
 
 } // namespace win32

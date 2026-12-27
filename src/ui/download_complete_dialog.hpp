@@ -23,6 +23,8 @@ private:
     GtkWindow* parent_{nullptr};
     std::shared_ptr<DownloadSession> session_;
     GtkWidget* window_{nullptr};
+    GtkWidget* btn_open_{nullptr};
+    bool opening_{false};
 };
 
 } // namespace opendm

@@ -52,6 +52,9 @@ private:
     void sync_list_items();
     int get_or_add_small_icon(const std::string& filepath);
     int get_target_item_index() const;
+    std::string item_key_at(int index) const;
+    void start_open_cooldown(const std::string& item_key);
+    void end_open_cooldown();
     void open_item(int index);
     void open_folder(int index);
     void persist_dont_show_if_checked();
@@ -83,6 +86,8 @@ private:
 
     UINT dpi_{96};
     bool is_multi_mode_{false};
+    bool open_cooldown_active_{false};
+    std::string last_opened_key_;
     std::vector<CompletedDownloadItem> items_;
 };
 
